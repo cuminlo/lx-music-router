@@ -6,13 +6,44 @@ import { mountVendorProvider, type VendorDefinition } from './core/virtual-lx.js
 declare const __LX_BUNDLED_VENDORS__: readonly VendorDefinition[] | undefined;
 declare const __LX_EMBEDDED_ROUTES__: RouteTable | undefined;
 
-export async function bootstrapRouter(
+export const DECLARED_SOURCES: Record<
+  Platform,
+  { type: 'music'; actions: ['musicUrl']; qualitys: Quality[] }
+> = {
+  kw: {
+    type: 'music',
+    actions: ['musicUrl'],
+    qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
+  },
+  kg: {
+    type: 'music',
+    actions: ['musicUrl'],
+    qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
+  },
+  tx: {
+    type: 'music',
+    actions: ['musicUrl'],
+    qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
+  },
+  wy: {
+    type: 'music',
+    actions: ['musicUrl'],
+    qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
+  },
+  mg: {
+    type: 'music',
+    actions: ['musicUrl'],
+    qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
+  },
+};
+
+async function initRouter(
   lx: LxHost,
   vendors: readonly VendorDefinition[],
   embeddedRoutes: RouteTable,
 ): Promise<SourceRouter> {
   const mounted = await Promise.all(
-    vendors.map((vendor) => mountVendorProvider(vendor, lx)),
+    vendors.map((vendor) => mountVendorProvider(vendor, lx).catch(() => null)),
   );
   const providers: Provider[] = mounted.filter((p): p is Provider => p !== null);
 
@@ -31,10 +62,27 @@ export async function bootstrapRouter(
     },
   });
 
+  void refreshRemoteRoutes(lx, lx.currentScriptInfo, (nextRoutes) => {
+    router.updateRouteTable(nextRoutes);
+  }).catch(() => false);
+
+  return router;
+}
+
+export function bootstrapRouter(
+  lx: LxHost,
+  vendors: readonly VendorDefinition[],
+  embeddedRoutes: RouteTable,
+): Promise<SourceRouter> {
+  // Mount vendors in background so unhandled async errors in any single vendor
+  // cannot trip LX Music's pre-init error listener before `inited` is sent.
+  const routerPromise = initRouter(lx, vendors, embeddedRoutes);
+
   lx.on(lx.EVENT_NAMES.request, async ({ source, action, info }) => {
     if (action !== 'musicUrl') {
       throw new Error(`Unsupported action: ${action}`);
     }
+    const router = await routerPromise;
     const platform = source as Platform;
     const quality = (info?.type || '128k') as Quality;
     const musicInfo = (info?.musicInfo || {}) as MusicInfo;
@@ -43,14 +91,10 @@ export async function bootstrapRouter(
   });
 
   lx.send(lx.EVENT_NAMES.inited, {
-    sources: router.getAggregatedSources(),
+    sources: DECLARED_SOURCES,
   });
 
-  void refreshRemoteRoutes(lx, lx.currentScriptInfo, (nextRoutes) => {
-    router.updateRouteTable(nextRoutes);
-  });
-
-  return router;
+  return routerPromise;
 }
 
 const runtimeLx = (globalThis as { lx?: LxHost }).lx;
@@ -59,5 +103,5 @@ if (
   typeof __LX_BUNDLED_VENDORS__ !== 'undefined' &&
   typeof __LX_EMBEDDED_ROUTES__ !== 'undefined'
 ) {
-  void bootstrapRouter(runtimeLx, __LX_BUNDLED_VENDORS__, __LX_EMBEDDED_ROUTES__);
+  bootstrapRouter(runtimeLx, __LX_BUNDLED_VENDORS__, __LX_EMBEDDED_ROUTES__);
 }

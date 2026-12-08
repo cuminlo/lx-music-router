@@ -28,6 +28,7 @@ const BROKEN_REDIRECT_PATTERNS: readonly RegExp[] = [
 ];
 
 const NON_AUDIO_MIME_RE = /^(application\/(json|xml|xhtml\+xml|javascript)|text\/|image\/)/i;
+const CLEAR_AUDIO_MIME_RE = /^(audio\/|application\/octet-stream)/i;
 const PHP_RELAY_RE = /\.php(\?|$)/i;
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 
@@ -61,7 +62,6 @@ function isNonAudioBody(body: unknown): boolean {
     return trimmed.startsWith('{') || trimmed.startsWith('<');
   }
   if (typeof body === 'object' && !ArrayBuffer.isView(body) && !(body instanceof ArrayBuffer)) {
-    // Parsed JSON object returned by lx.request
     return true;
   }
   return false;
@@ -115,7 +115,7 @@ async function probeWithRedirects(
   startUrl: string,
   timeoutMs: number,
   maxRedirects: number,
-): Promise<{ ok: true; resp: LxHttpResponse; headers: Record<string, string>; finalUrl: string } | { ok: false; reason: string; statusCode?: number }> {
+): Promise<{ ok: true; resp: LxHttpResponse; headers: Record<string, string> } | { ok: false; reason: string; statusCode?: number }> {
   let currentUrl = startUrl;
   const baseHeaders = { 'User-Agent': 'Mozilla/5.0' };
 
@@ -123,20 +123,11 @@ async function probeWithRedirects(
     let resp = await execLxRequest(
       lxRequest,
       currentUrl,
-      { method: 'GET', headers: { ...baseHeaders, Range: 'bytes=0-1' }, follow_max: 0 },
+      { method: 'HEAD', headers: baseHeaders, follow_max: 0 },
       timeoutMs,
     );
+    let headers = normalizeHeaders(resp.headers);
 
-    if (resp.statusCode === 405 || resp.statusCode === 501) {
-      resp = await execLxRequest(
-        lxRequest,
-        currentUrl,
-        { method: 'HEAD', headers: baseHeaders, follow_max: 0 },
-        timeoutMs,
-      );
-    }
-
-    const headers = normalizeHeaders(resp.headers);
     if (REDIRECT_CODES.has(resp.statusCode)) {
       if (hop === maxRedirects) {
         return { ok: false, reason: 'too_many_redirects', statusCode: resp.statusCode };
@@ -149,7 +140,35 @@ async function probeWithRedirects(
       continue;
     }
 
-    return { ok: true, resp, headers, finalUrl: currentUrl };
+    const mime = (headers['content-type'] || '').split(';')[0].trim();
+    const totalLen = parseTotalLength(headers);
+    const needsRangeCheck =
+      resp.statusCode === 405 ||
+      resp.statusCode === 501 ||
+      (resp.statusCode === 200 && totalLen <= 0 && !CLEAR_AUDIO_MIME_RE.test(mime));
+
+    if (needsRangeCheck) {
+      resp = await execLxRequest(
+        lxRequest,
+        currentUrl,
+        { method: 'GET', headers: { ...baseHeaders, Range: 'bytes=0-1' }, follow_max: 0 },
+        timeoutMs,
+      );
+      headers = normalizeHeaders(resp.headers);
+      if (REDIRECT_CODES.has(resp.statusCode)) {
+        if (hop === maxRedirects) {
+          return { ok: false, reason: 'too_many_redirects', statusCode: resp.statusCode };
+        }
+        const nextUrl = resolveLocation(currentUrl, headers.location || '');
+        if (!nextUrl || BROKEN_REDIRECT_PATTERNS.some((pat) => pat.test(nextUrl))) {
+          return { ok: false, reason: 'bad_redirect', statusCode: resp.statusCode };
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+    }
+
+    return { ok: true, resp, headers };
   }
 
   return { ok: false, reason: 'too_many_redirects' };

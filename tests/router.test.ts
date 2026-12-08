@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CircuitBreaker } from '../src/core/circuit-breaker.js';
 import { SourceRouter } from '../src/core/router.js';
-import type { LxHost, LxRequestFn, Platform, Provider, Quality, RouteTable } from '../src/core/types.js';
+import type { LxHost, LxRequestEvent, LxRequestFn, Platform, Provider, Quality, RouteTable } from '../src/core/types.js';
 import { mountVendorProvider, type VendorDefinition } from '../src/core/virtual-lx.js';
+import { bootstrapRouter } from '../src/index.js';
 
 function makeProvider(
   id: string,
@@ -166,5 +167,65 @@ describe('SourceRouter', () => {
     expect(mounted?.supports('kw', '128k')).toBe(false);
     const url = await mounted!.resolveMusicUrl('wy', { songId: '42' }, 'flac');
     expect(url).toBe('https://cdn.example.com/wy/42/flac.mp3');
+  });
+
+  it('sends inited synchronously before slow or crashing vendors finish mounting', async () => {
+    let initedCount = 0;
+    let reqHandler: ((evt: LxRequestEvent) => Promise<unknown> | unknown) | null = null;
+
+    const realLx: LxHost = {
+      EVENT_NAMES: { inited: 'inited', request: 'request', updateAlert: 'updateAlert' },
+      env: 'desktop',
+      version: '2.0.0',
+      currentScriptInfo: { name: 'host', description: '', version: '1', author: '', homepage: '', rawScript: '' },
+      on(ev, fn) {
+        if (ev === 'request') reqHandler = fn;
+      },
+      send(ev) {
+        if (ev === 'inited') initedCount += 1;
+      },
+      request: okLxRequest,
+      utils: {
+        buffer: { from: () => new Uint8Array(), bufToString: () => '' },
+        crypto: { aesEncrypt: () => new Uint8Array(), md5: () => '', randomBytes: () => new Uint8Array(), rsaEncrypt: () => new Uint8Array() },
+        zlib: { inflate: async (b) => b, deflate: async (b) => b },
+      },
+    };
+
+    const crashingVendor: VendorDefinition = {
+      id: 'crash',
+      meta: { name: 'Crash', description: '', version: '1', author: '', homepage: '', rawScript: '' },
+      run() {
+        throw new Error('vendor boom');
+      },
+    };
+
+    const delayedGoodVendor: VendorDefinition = {
+      id: 'good',
+      meta: { name: 'Good', description: '', version: '1', author: '', homepage: '', rawScript: '' },
+      run(lx) {
+        setTimeout(() => {
+          lx.on(lx.EVENT_NAMES.request, async () => 'https://cdn.example.com/ok.mp3');
+          lx.send(lx.EVENT_NAMES.inited, { sources: { kw: ['128k'] } });
+        }, 30);
+      },
+    };
+
+    const routerPromise = bootstrapRouter(realLx, [crashingVendor, delayedGoodVendor], {
+      ...emptyRoutes,
+      kw: ['crash', 'good'],
+    });
+
+    // Must be inited synchronously before awaiting routerPromise
+    expect(initedCount).toBe(1);
+    expect(reqHandler).not.toBeNull();
+
+    await routerPromise;
+    const resolved = await reqHandler!({
+      source: 'kw',
+      action: 'musicUrl',
+      info: { type: '128k', musicInfo: { songmid: '1' } },
+    });
+    expect(resolved).toBe('https://cdn.example.com/ok.mp3');
   });
 });

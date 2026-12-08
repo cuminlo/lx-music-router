@@ -38,10 +38,10 @@ describe('verifyPlayableUrl', () => {
     expect(res.reason).toContain('trial_clip');
   });
 
-  it('falls back to HEAD when GET Range returns 405', async () => {
+  it('falls back to GET Range when HEAD returns 405', async () => {
     const req = mockLxRequest((_url, opts) => {
-      if (opts.method === 'GET') return { statusCode: 405 };
-      return { statusCode: 200, headers: { 'content-length': '9151000', 'content-type': 'audio/flac' } };
+      if (opts.method === 'HEAD') return { statusCode: 405 };
+      return { statusCode: 206, headers: { 'content-range': 'bytes 0-1/9151000', 'content-type': 'audio/flac' } };
     });
     const res = await verifyPlayableUrl('https://cdn.example.com/song.flac', req);
     expect(res.valid).toBe(true);
