@@ -105,6 +105,7 @@ function createNodeLxHost(): LxHost {
         method: String(options.method || 'GET'),
         headers,
         body,
+        redirect: options.follow_max === 0 ? 'manual' : 'follow',
         signal: controller.signal,
       })
         .then(async (r) => {

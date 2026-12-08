@@ -22,6 +22,13 @@ export async function bootstrapRouter(
     verifyTimeoutMs: 1500,
     minAudioBytes: 500_000,
     enableStreamVerify: true,
+    onLog: (msg) => {
+      try {
+        console.log(msg);
+      } catch {
+        // ignore if host console unavailable
+      }
+    },
   });
 
   lx.on(lx.EVENT_NAMES.request, async ({ source, action, info }) => {

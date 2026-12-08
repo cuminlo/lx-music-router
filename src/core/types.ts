@@ -189,4 +189,5 @@ export interface RouterOptions {
   minAudioBytes?: number;
   enableStreamVerify?: boolean;
   now?: () => number;
+  onLog?: (message: string) => void;
 }

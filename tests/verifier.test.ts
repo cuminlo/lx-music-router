@@ -3,7 +3,12 @@ import type { LxRequestFn } from '../src/core/types.js';
 import { verifyPlayableUrl } from '../src/core/verifier.js';
 
 function mockLxRequest(
-  handler: (url: string, opts: Record<string, unknown>) => { statusCode: number; headers?: Record<string, string>; err?: Error },
+  handler: (url: string, opts: Record<string, unknown>) => {
+    statusCode: number;
+    headers?: Record<string, string>;
+    body?: unknown;
+    err?: Error;
+  },
 ): LxRequestFn {
   return (url, opts, cb) => {
     const res = handler(url, opts);
@@ -11,7 +16,7 @@ function mockLxRequest(
       cb(res.err, { statusCode: 0, headers: {}, body: '' });
       return;
     }
-    cb(null, { statusCode: res.statusCode, headers: res.headers || {}, body: '' });
+    cb(null, { statusCode: res.statusCode, headers: res.headers || {}, body: res.body ?? '' });
   };
 }
 
@@ -26,17 +31,17 @@ describe('verifyPlayableUrl', () => {
   it('rejects small trial clips under minAudioBytes', async () => {
     const req = mockLxRequest(() => ({
       statusCode: 200,
-      headers: { 'content-length': '185000' },
+      headers: { 'content-length': '185000', 'content-type': 'audio/mpeg' },
     }));
     const res = await verifyPlayableUrl('https://cdn.example.com/song.mp3', req, { minAudioBytes: 500_000 });
     expect(res.valid).toBe(false);
     expect(res.reason).toContain('trial_clip');
   });
 
-  it('falls back to GET Range when HEAD returns 405', async () => {
+  it('falls back to HEAD when GET Range returns 405', async () => {
     const req = mockLxRequest((_url, opts) => {
-      if (opts.method === 'HEAD') return { statusCode: 405 };
-      return { statusCode: 206, headers: { 'content-range': 'bytes 0-1/9151000' } };
+      if (opts.method === 'GET') return { statusCode: 405 };
+      return { statusCode: 200, headers: { 'content-length': '9151000', 'content-type': 'audio/flac' } };
     });
     const res = await verifyPlayableUrl('https://cdn.example.com/song.flac', req);
     expect(res.valid).toBe(true);
@@ -50,10 +55,56 @@ describe('verifyPlayableUrl', () => {
     expect(res.reason).toBe('http_403');
   });
 
-  it('fails open when HEAD probe times out', async () => {
-    const req = mockLxRequest(() => ({ statusCode: 0, err: new Error('probe_timeout') }));
+  it('rejects fake 200 JSON relay errors (kg.php scenario)', async () => {
+    const req = mockLxRequest(() => ({
+      statusCode: 200,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: { code: 201, msg: 'error' },
+    }));
+    const res = await verifyPlayableUrl('https://music.haitangw.cc/kgqq/kg.php?id=abc', req);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toContain('non_audio_content_type');
+  });
+
+  it('rejects HTTP 200 responses whose body looks like HTML or JSON even without mime header', async () => {
+    const req = mockLxRequest(() => ({
+      statusCode: 200,
+      headers: {},
+      body: '{"code":201,"msg":"error"}',
+    }));
     const res = await verifyPlayableUrl('https://cdn.example.com/song.mp3', req);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toBe('non_audio_body');
+  });
+
+  it('rejects broken 302 redirects (qq.php scenario)', async () => {
+    const req = mockLxRequest(() => ({
+      statusCode: 302,
+      headers: { location: 'http://wx.music.tc.qq.com/&redirect=1' },
+    }));
+    const res = await verifyPlayableUrl('http://175.27.166.236/kgqq/qq.php?id=001', req);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toBe('bad_redirect');
+  });
+
+  it('follows valid 302 redirects to playable audio', async () => {
+    const req = mockLxRequest((url): { statusCode: number; headers?: Record<string, string> } => {
+      if (url.includes('qq.php')) {
+        return { statusCode: 302, headers: { location: 'https://cdn.example.com/real.mp3' } };
+      }
+      return {
+        statusCode: 206,
+        headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-1/4200000' },
+      };
+    });
+    const res = await verifyPlayableUrl('http://175.27.166.236/kgqq/qq.php?id=002', req);
     expect(res.valid).toBe(true);
-    expect(res.reason).toBe('probe_timeout_pass');
+    expect(res.bytes).toBe(4200000);
+  });
+
+  it('fails open on static CDN probe timeout but fails closed on .php relay timeout', async () => {
+    const timeoutReq = mockLxRequest(() => ({ statusCode: 0, err: new Error('probe_timeout') }));
+    expect((await verifyPlayableUrl('https://cdn.example.com/song.mp3', timeoutReq)).valid).toBe(true);
+    expect((await verifyPlayableUrl('https://relay.example.com/qq.php?id=1', timeoutReq)).valid).toBe(false);
   });
 });

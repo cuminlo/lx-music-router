@@ -53,6 +53,7 @@ export class SourceRouter {
   private readonly minAudioBytes: number;
   private readonly enableStreamVerify: boolean;
   private readonly now: () => number;
+  private readonly onLog?: (message: string) => void;
 
   constructor(
     providers: readonly Provider[],
@@ -73,6 +74,7 @@ export class SourceRouter {
     this.minAudioBytes = options.minAudioBytes ?? 500_000;
     this.enableStreamVerify = options.enableStreamVerify ?? true;
     this.now = options.now ?? (() => Date.now());
+    this.onLog = options.onLog;
   }
 
   updateRouteTable(nextRoutes: RouteTable): void {
@@ -127,7 +129,9 @@ export class SourceRouter {
       for (const providerId of orderedIds) {
         const elapsed = this.now() - startedAt;
         if (elapsed >= this.totalBudgetMs) {
-          throw new Error(this.formatError(platform, attempts, 'total_budget_exceeded'));
+          const errMsg = this.formatError(platform, attempts, 'total_budget_exceeded');
+          this.emitLog(platform, musicInfo, requestedQuality, null, attempts, startedAt);
+          throw new Error(errMsg);
         }
 
         const provider = this.providers.get(providerId);
@@ -164,6 +168,7 @@ export class SourceRouter {
           if (verify.valid) {
             this.breaker.recordSuccess(providerId, platform);
             attempts.push({ providerId, quality, ok: true, ms, reason: verify.reason });
+            this.emitLog(platform, musicInfo, requestedQuality, { providerId, quality }, attempts, startedAt);
             return { url: url.trim(), providerId, quality, attempts };
           }
 
@@ -184,7 +189,25 @@ export class SourceRouter {
       }
     }
 
+    this.emitLog(platform, musicInfo, requestedQuality, null, attempts, startedAt);
     throw new Error(this.formatError(platform, attempts, 'all_providers_failed'));
+  }
+
+  private emitLog(
+    platform: Platform,
+    musicInfo: MusicInfo,
+    requestedQuality: Quality,
+    winner: { providerId: string; quality: Quality } | null,
+    attempts: readonly ResolveAttempt[],
+    startedAt: number,
+  ): void {
+    if (!this.onLog) return;
+    const title = musicInfo.name || String(musicInfo.songmid ?? musicInfo.songId ?? '');
+    const totalMs = this.now() - startedAt;
+    const failed = attempts.filter((a) => !a.ok).map((a) => `${a.providerId}@${a.quality}:${a.reason}`);
+    const outcome = winner ? `OK via ${winner.providerId}@${winner.quality}` : 'FAIL';
+    const tail = failed.length > 0 ? ` | failed: ${failed.join(', ')}` : '';
+    this.onLog(`[lx-router] ${platform} "${title}" (${requestedQuality}) -> ${outcome} (${totalMs}ms)${tail}`);
   }
 
   private formatError(platform: Platform, attempts: readonly ResolveAttempt[], prefix: string): string {

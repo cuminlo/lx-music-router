@@ -4,6 +4,7 @@ export interface VerifyOptions {
   timeoutMs?: number;
   minAudioBytes?: number;
   enableStreamVerify?: boolean;
+  maxRedirects?: number;
 }
 
 export interface VerifyResult {
@@ -21,23 +22,59 @@ const TRIAL_URL_PATTERNS: readonly RegExp[] = [
   /\/00000000\./i,
 ];
 
-function parseTotalLength(headers: Record<string, string>): number {
-  const normalized: Record<string, string> = {};
+const BROKEN_REDIRECT_PATTERNS: readonly RegExp[] = [
+  /\/&redirect=/i,
+  /^about:blank/i,
+];
+
+const NON_AUDIO_MIME_RE = /^(application\/(json|xml|xhtml\+xml|javascript)|text\/|image\/)/i;
+const PHP_RELAY_RE = /\.php(\?|$)/i;
+const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+
+function normalizeHeaders(headers: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers || {})) {
-    normalized[k.toLowerCase()] = String(v);
+    out[k.toLowerCase()] = String(v);
   }
-  const contentRange = normalized['content-range'];
+  return out;
+}
+
+function parseTotalLength(headers: Record<string, string>): number {
+  const contentRange = headers['content-range'];
   if (contentRange) {
     const slashPart = contentRange.split('/')[1];
     const parsed = parseInt(slashPart || '', 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  const contentLength = normalized['content-length'];
+  const contentLength = headers['content-length'];
   if (contentLength) {
     const parsed = parseInt(contentLength, 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return -1;
+}
+
+function isNonAudioBody(body: unknown): boolean {
+  if (body === null || body === undefined || body === '') return false;
+  if (typeof body === 'string') {
+    const trimmed = body.trim();
+    return trimmed.startsWith('{') || trimmed.startsWith('<');
+  }
+  if (typeof body === 'object' && !ArrayBuffer.isView(body) && !(body instanceof ArrayBuffer)) {
+    // Parsed JSON object returned by lx.request
+    return true;
+  }
+  return false;
+}
+
+function resolveLocation(baseUrl: string, location: string): string | null {
+  const trimmed = location.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed, baseUrl).toString();
+  } catch {
+    return null;
+  }
 }
 
 function execLxRequest(
@@ -73,9 +110,55 @@ function execLxRequest(
   });
 }
 
+async function probeWithRedirects(
+  lxRequest: LxRequestFn,
+  startUrl: string,
+  timeoutMs: number,
+  maxRedirects: number,
+): Promise<{ ok: true; resp: LxHttpResponse; headers: Record<string, string>; finalUrl: string } | { ok: false; reason: string; statusCode?: number }> {
+  let currentUrl = startUrl;
+  const baseHeaders = { 'User-Agent': 'Mozilla/5.0' };
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    let resp = await execLxRequest(
+      lxRequest,
+      currentUrl,
+      { method: 'GET', headers: { ...baseHeaders, Range: 'bytes=0-1' }, follow_max: 0 },
+      timeoutMs,
+    );
+
+    if (resp.statusCode === 405 || resp.statusCode === 501) {
+      resp = await execLxRequest(
+        lxRequest,
+        currentUrl,
+        { method: 'HEAD', headers: baseHeaders, follow_max: 0 },
+        timeoutMs,
+      );
+    }
+
+    const headers = normalizeHeaders(resp.headers);
+    if (REDIRECT_CODES.has(resp.statusCode)) {
+      if (hop === maxRedirects) {
+        return { ok: false, reason: 'too_many_redirects', statusCode: resp.statusCode };
+      }
+      const nextUrl = resolveLocation(currentUrl, headers.location || '');
+      if (!nextUrl || BROKEN_REDIRECT_PATTERNS.some((pat) => pat.test(nextUrl))) {
+        return { ok: false, reason: 'bad_redirect', statusCode: resp.statusCode };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return { ok: true, resp, headers, finalUrl: currentUrl };
+  }
+
+  return { ok: false, reason: 'too_many_redirects' };
+}
+
 /**
  * Validates a resolved audio URL against format, known trial patterns,
- * HTTP status codes, and minimum byte length (to reject 30s preview clips).
+ * redirects, MIME Content-Type, response body sniffing, HTTP status codes,
+ * and minimum byte length (to reject 30s preview clips and fake 200 JSON relays).
  */
 export async function verifyPlayableUrl(
   url: unknown,
@@ -98,67 +181,53 @@ export async function verifyPlayableUrl(
 
   const timeoutMs = options.timeoutMs ?? 1500;
   const minBytes = options.minAudioBytes ?? 500_000;
-  const baseHeaders = { 'User-Agent': 'Mozilla/5.0' };
+  const maxRedirects = options.maxRedirects ?? 3;
+  const isPhpRelay = PHP_RELAY_RE.test(cleanUrl);
 
   try {
-    const headResp = await execLxRequest(
-      lxRequest,
-      cleanUrl,
-      { method: 'HEAD', headers: baseHeaders },
-      timeoutMs,
-    );
+    const probed = await probeWithRedirects(lxRequest, cleanUrl, timeoutMs, maxRedirects);
+    if (!probed.ok) {
+      return { valid: false, reason: probed.reason, statusCode: probed.statusCode };
+    }
 
-    if (headResp.statusCode === 200 || headResp.statusCode === 206) {
-      const bytes = parseTotalLength(headResp.headers);
+    const { resp, headers } = probed;
+    if (resp.statusCode >= 400) {
+      return { valid: false, reason: `http_${resp.statusCode}`, statusCode: resp.statusCode };
+    }
+
+    const contentType = (headers['content-type'] || '').split(';')[0].trim();
+    if (contentType && NON_AUDIO_MIME_RE.test(contentType)) {
+      return {
+        valid: false,
+        reason: `non_audio_content_type(${contentType})`,
+        statusCode: resp.statusCode,
+      };
+    }
+
+    if (isNonAudioBody(resp.body)) {
+      return { valid: false, reason: 'non_audio_body', statusCode: resp.statusCode };
+    }
+
+    if (resp.statusCode === 200 || resp.statusCode === 206) {
+      const bytes = parseTotalLength(headers);
       if (bytes > 0 && bytes < minBytes) {
         return {
           valid: false,
           reason: `trial_clip(${Math.round(bytes / 1024)}KB)`,
           bytes,
-          statusCode: headResp.statusCode,
+          statusCode: resp.statusCode,
         };
       }
-      return { valid: true, reason: 'head_ok', bytes, statusCode: headResp.statusCode };
+      return { valid: true, reason: 'probe_ok', bytes, statusCode: resp.statusCode };
     }
 
-    if (headResp.statusCode === 405 || headResp.statusCode === 501) {
-      const rangeResp = await execLxRequest(
-        lxRequest,
-        cleanUrl,
-        { method: 'GET', headers: { ...baseHeaders, Range: 'bytes=0-1' } },
-        timeoutMs,
-      );
-      if (rangeResp.statusCode === 200 || rangeResp.statusCode === 206) {
-        const bytes = parseTotalLength(rangeResp.headers);
-        if (bytes > 0 && bytes < minBytes) {
-          return {
-            valid: false,
-            reason: `trial_clip(${Math.round(bytes / 1024)}KB)`,
-            bytes,
-            statusCode: rangeResp.statusCode,
-          };
-        }
-        return { valid: true, reason: 'range_ok', bytes, statusCode: rangeResp.statusCode };
-      }
-      return {
-        valid: false,
-        reason: `http_${rangeResp.statusCode}`,
-        statusCode: rangeResp.statusCode,
-      };
-    }
-
-    if (headResp.statusCode >= 400) {
-      return {
-        valid: false,
-        reason: `http_${headResp.statusCode}`,
-        statusCode: headResp.statusCode,
-      };
-    }
-
-    return { valid: true, reason: 'probe_inconclusive_pass', statusCode: headResp.statusCode };
+    return { valid: false, reason: `http_${resp.statusCode}`, statusCode: resp.statusCode };
   } catch (err) {
+    if (isPhpRelay) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { valid: false, reason: `relay_probe_err(${msg.slice(0, 24)})` };
+    }
     const msg = err instanceof Error ? err.message : String(err);
-    // Fail-open when CDN blocks HEAD/Range or probe times out to avoid false rejections
     if (msg === 'probe_timeout' || /abort|timeout/i.test(msg)) {
       return { valid: true, reason: 'probe_timeout_pass' };
     }

@@ -21,7 +21,7 @@ interface InternalEntry {
   lastError: string | null;
 }
 
-const HARD_ERROR_RE = /\b(401|403|404|410|429|500|502|503|504|521)\b|http_(401|403|404|410|429|5\d\d)|trial|接口不存在|已失效/i;
+const HARD_ERROR_RE = /\b(401|403|404|410|429|500|502|503|504|521)\b|http_(401|403|404|410|429|5\d\d)|trial|non_audio|bad_redirect|too_many_redirects|接口不存在|已失效/i;
 
 export function isHardFailureReason(reason: string): boolean {
   return HARD_ERROR_RE.test(reason);
