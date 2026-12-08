@@ -3,6 +3,7 @@ import type { LxHttpResponse, LxRequestFn } from './types.js';
 export interface VerifyOptions {
   timeoutMs?: number;
   minAudioBytes?: number;
+  interval?: string;
   enableStreamVerify?: boolean;
   maxRedirects?: number;
 }
@@ -20,7 +21,28 @@ const TRIAL_URL_PATTERNS: readonly RegExp[] = [
   /audition/i,
   /sample[_-]?30/i,
   /\/00000000\./i,
+  /\/RS02[0-9A-Za-z]+\.mp3/i,
 ];
+
+export function parseDurationSeconds(interval?: string): number | null {
+  if (!interval || typeof interval !== 'string') return null;
+  const parts = interval.trim().split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+export function computeMinAudioBytes(interval?: string, fallbackMinBytes = 500_000): number {
+  const sec = parseDurationSeconds(interval);
+  if (sec === null || sec <= 0) return fallbackMinBytes;
+  if (sec <= 70) {
+    // Allow short instrumental/ringtone tracks (~11s => ~176KB) without false positives
+    return Math.max(16_000, Math.floor(sec * 4000));
+  }
+  // Normal tracks (>70s): ~56kbps floor blocks 30s/60s trial clips while sparing 64-128kbps full songs
+  return Math.floor(sec * 7000);
+}
 
 const BROKEN_REDIRECT_PATTERNS: readonly RegExp[] = [
   /\/&redirect=/i,
@@ -199,7 +221,7 @@ export async function verifyPlayableUrl(
   }
 
   const timeoutMs = options.timeoutMs ?? 1500;
-  const minBytes = options.minAudioBytes ?? 500_000;
+  const minBytes = computeMinAudioBytes(options.interval, options.minAudioBytes ?? 500_000);
   const maxRedirects = options.maxRedirects ?? 3;
   const isPhpRelay = PHP_RELAY_RE.test(cleanUrl);
 

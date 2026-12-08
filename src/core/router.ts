@@ -520,6 +520,7 @@ export class SourceRouter {
       const verify = await verifyPlayableUrl(url, this.lxRequest, {
         timeoutMs: Math.min(this.verifyTimeoutMs, Math.max(200, deadlineMs - this.now())),
         minAudioBytes: this.minAudioBytes,
+        interval: typeof musicInfo.interval === 'string' ? musicInfo.interval : undefined,
         enableStreamVerify: this.enableStreamVerify,
       });
 

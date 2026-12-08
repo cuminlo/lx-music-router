@@ -1,6 +1,6 @@
 {
   "name": "lx-music-router",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": false,
   "type": "module",
   "description": "Zero-backend LX Music multi-source router with first-failover, per-platform circuit breaker, anti-trial verification, and automated benchmarking.",

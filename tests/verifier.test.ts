@@ -107,4 +107,41 @@ describe('verifyPlayableUrl', () => {
     expect((await verifyPlayableUrl('https://cdn.example.com/song.mp3', timeoutReq)).valid).toBe(true);
     expect((await verifyPlayableUrl('https://relay.example.com/qq.php?id=1', timeoutReq)).valid).toBe(false);
   });
+
+  it('blocks QQ Music RS02 60-second trial URLs at Level 1', async () => {
+    const req = mockLxRequest(() => ({ statusCode: 200 }));
+    const res = await verifyPlayableUrl(
+      'http://ws.stream.qqmusic.qq.com/RS020020UhY82Uhzvq.mp3?guid=api.vkeys.cn&vkey=abc',
+      req,
+    );
+    expect(res.valid).toBe(false);
+    expect(res.reason).toBe('trial_url_pattern');
+  });
+
+  it('uses interval duration to reject 60s trials (960KB on 04:47) while never false-blocking short tracks (176KB on 00:11)', async () => {
+    const req960 = mockLxRequest(() => ({
+      statusCode: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': '960887' },
+    }));
+    // 04:47 (287s) -> minBytes = 2,009,000 -> 960KB is rejected as a trial clip
+    const resTrial = await verifyPlayableUrl('https://cdn.example.com/M5000020UhY82Uhzvq.mp3', req960, {
+      interval: '04:47',
+    });
+    expect(resTrial.valid).toBe(false);
+    expect(resTrial.reason).toContain('trial_clip');
+
+    // Without interval -> falls back to 500KB default
+    const resNoInterval = await verifyPlayableUrl('https://cdn.example.com/M5000020UhY82Uhzvq.mp3', req960);
+    expect(resNoInterval.valid).toBe(true);
+
+    // 00:11 (11s) genuine short track at 176KB -> minBytes = 44,000 -> must pass!
+    const reqShort = mockLxRequest(() => ({
+      statusCode: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': '180777' },
+    }));
+    const resShort = await verifyPlayableUrl('https://cdn.example.com/short.mp3', reqShort, {
+      interval: '00:11',
+    });
+    expect(resShort.valid).toBe(true);
+  });
 });
