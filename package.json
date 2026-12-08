@@ -5,10 +5,13 @@
   "type": "module",
   "description": "Zero-backend LX Music multi-source router with first-failover, per-platform circuit breaker, anti-trial verification, and automated benchmarking.",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --reporter=dot",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build": "tsx scripts/build.ts",
+    "smoke-init": "tsx scripts/smoke-init.ts",
+    "debug-track": "tsx scripts/debug-track.ts",
+    "check": "npm run typecheck && npm test && npm run build && npm run smoke-init",
     "benchmark": "tsx scripts/benchmark.ts",
     "sync-sources": "tsx scripts/sync-sources.ts"
   },
