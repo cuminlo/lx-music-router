@@ -14,3 +14,13 @@
 
 ## 协作节奏
 - 调研与设计讨论和代码落地严格分阶段：先出实测数据与方案并获用户确认，再创建文件或修改业务逻辑。
+
+## Agent skills
+### Issue tracker
+Issue 记在本地 markdown：`.scratch/<feature-slug>/spec.md` 与 `.scratch/<feature-slug>/issues/NN-<slug>.md`；建单、读单、拆票、查阻塞前读 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+默认五标签 `needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`，记在 issue 文件的 `Status:` 行；`/triage` 分流前读 `docs/agents/triage-labels.md`。
+
+### Domain docs
+单上下文（`GLOSSARY.md` + `docs/adr/`，见上方导航指针）；探索代码库前读 `docs/agents/domain.md`。
