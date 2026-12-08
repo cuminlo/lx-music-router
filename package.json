@@ -1,0 +1,29 @@
+{
+  "name": "lx-music-router",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Zero-backend LX Music multi-source router with first-failover, per-platform circuit breaker, anti-trial verification, and automated benchmarking.",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build": "tsx scripts/build.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
+    "sync-sources": "tsx scripts/sync-sources.ts"
+  },
+  "keywords": [
+    "lx-music",
+    "lx-music-source",
+    "failover",
+    "circuit-breaker"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

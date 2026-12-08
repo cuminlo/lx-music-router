@@ -1,0 +1,33 @@
+name: Daily Provider Probe & Route Update
+
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run sync-sources
+      - run: npm run benchmark
+      - run: npm run build
+      - run: npm test
+      - name: Commit updated routes and bundle
+        run: |
+          if [ -n "$(git status --porcelain dist/ BENCHMARK.md sources/vendors/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add dist/ BENCHMARK.md sources/vendors/
+            git commit -m "chore: update daily provider benchmark and bundle"
+            git push
+          fi

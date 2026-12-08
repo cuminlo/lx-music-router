@@ -1,0 +1,528 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-08T02:44:29.685Z",
+  "routes": {
+    "kw": [
+      "qingliang",
+      "juhe",
+      "yuningxi",
+      "xinghai",
+      "qdy",
+      "grass",
+      "flower",
+      "freelisten",
+      "xinglan",
+      "jiexiang",
+      "sixyin"
+    ],
+    "kg": [
+      "qdy",
+      "xinghai",
+      "jiexiang",
+      "yuningxi",
+      "freelisten",
+      "qingliang",
+      "flower",
+      "juhe",
+      "sixyin",
+      "xinglan"
+    ],
+    "tx": [
+      "xinglan",
+      "jiexiang",
+      "qingliang",
+      "yuningxi",
+      "freelisten",
+      "flower",
+      "xinghai",
+      "juhe",
+      "qdy",
+      "sixyin"
+    ],
+    "wy": [
+      "jiexiang",
+      "xinglan",
+      "xinghai",
+      "sixyin",
+      "qingliang",
+      "freelisten",
+      "yuningxi",
+      "flower",
+      "juhe",
+      "qdy"
+    ],
+    "mg": [
+      "xinghai",
+      "juhe",
+      "yuningxi",
+      "freelisten",
+      "flower",
+      "sixyin",
+      "qdy",
+      "jiexiang",
+      "xinglan"
+    ]
+  },
+  "scores": {
+    "kw": [
+      {
+        "providerId": "qingliang",
+        "platform": "kw",
+        "score": 98.91,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 292,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "juhe",
+        "platform": "kw",
+        "score": 98.69,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 350,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "yuningxi",
+        "platform": "kw",
+        "score": 98.5,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 401,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "xinghai",
+        "platform": "kw",
+        "score": 98.29,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 457,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "qdy",
+        "platform": "kw",
+        "score": 52.54,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 1323,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "grass",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "flower",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "freelisten",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "xinglan",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "jiexiang",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "sixyin",
+        "platform": "kw",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      }
+    ],
+    "kg": [
+      {
+        "providerId": "qdy",
+        "platform": "kg",
+        "score": 89.08,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 2911,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "xinghai",
+        "platform": "kg",
+        "score": 56.35,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 307,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "jiexiang",
+        "platform": "kg",
+        "score": 36.36,
+        "successRate": 0.5,
+        "highQualityRate": 0,
+        "p95LatencyMs": 2304,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "yuningxi",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "freelisten",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "qingliang",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "flower",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "juhe",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "sixyin",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "xinglan",
+        "platform": "kg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      }
+    ],
+    "tx": [
+      {
+        "providerId": "xinglan",
+        "platform": "tx",
+        "score": 57.07,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 116,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "jiexiang",
+        "platform": "tx",
+        "score": 56.11,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 371,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "qingliang",
+        "platform": "tx",
+        "score": 42.02,
+        "successRate": 0.5,
+        "highQualityRate": 0,
+        "p95LatencyMs": 796,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "yuningxi",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "freelisten",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "flower",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "xinghai",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "juhe",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "qdy",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "sixyin",
+        "platform": "tx",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      }
+    ],
+    "wy": [
+      {
+        "providerId": "jiexiang",
+        "platform": "wy",
+        "score": 86.81,
+        "successRate": 1,
+        "highQualityRate": 1,
+        "p95LatencyMs": 3517,
+        "stabilityRate": 1
+      },
+      {
+        "providerId": "xinglan",
+        "platform": "wy",
+        "score": 57.26,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 65,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "xinghai",
+        "platform": "wy",
+        "score": 56.46,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 278,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "sixyin",
+        "platform": "wy",
+        "score": 55.15,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 627,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "qingliang",
+        "platform": "wy",
+        "score": 52.88,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 1231,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "freelisten",
+        "platform": "wy",
+        "score": 44.27,
+        "successRate": 0.5,
+        "highQualityRate": 0,
+        "p95LatencyMs": 194,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "yuningxi",
+        "platform": "wy",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "flower",
+        "platform": "wy",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "juhe",
+        "platform": "wy",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "qdy",
+        "platform": "wy",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      }
+    ],
+    "mg": [
+      {
+        "providerId": "xinghai",
+        "platform": "mg",
+        "score": 50.74,
+        "successRate": 0.5,
+        "highQualityRate": 0.5,
+        "p95LatencyMs": 1804,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "juhe",
+        "platform": "mg",
+        "score": 43.02,
+        "successRate": 0.5,
+        "highQualityRate": 0,
+        "p95LatencyMs": 528,
+        "stabilityRate": 0.5
+      },
+      {
+        "providerId": "yuningxi",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "freelisten",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "flower",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "sixyin",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "qdy",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "jiexiang",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      },
+      {
+        "providerId": "xinglan",
+        "platform": "mg",
+        "score": 0,
+        "successRate": 0,
+        "highQualityRate": 0,
+        "p95LatencyMs": 5000,
+        "stabilityRate": 0
+      }
+    ]
+  }
+}
