@@ -1,4 +1,4 @@
-import type { LxHost, LxScriptInfo, RouteManifest, RouteTable } from './types.js';
+import type { LxHost, LxScriptInfo, Platform, RouteManifest, RouteTable } from './types.js';
 import { PLATFORMS } from './types.js';
 
 export const DEFAULT_MANIFEST_URLS: readonly string[] = [
@@ -53,6 +53,21 @@ function fetchJsonViaLx(lx: LxHost, url: string, timeoutMs: number): Promise<unk
   });
 }
 
+export function extractPinnedByPlatform(manifest: Partial<RouteManifest>): Partial<Record<Platform, string[]>> {
+  const result: Partial<Record<Platform, string[]>> = {};
+  if (!manifest.scores) return result;
+  for (const pf of PLATFORMS) {
+    const pinned = (manifest.scores[pf] || [])
+      .filter((s) => s.pinnedRank !== undefined)
+      .sort((a, b) => (a.pinnedRank ?? 0) - (b.pinnedRank ?? 0))
+      .map((s) => s.providerId);
+    if (pinned.length > 0) {
+      result[pf] = pinned;
+    }
+  }
+  return result;
+}
+
 /**
  * Fetches an updated remote `providers.json` manifest asynchronously without
  * blocking script initialization. Supports optional `@config_url` header override.
@@ -60,7 +75,7 @@ function fetchJsonViaLx(lx: LxHost, url: string, timeoutMs: number): Promise<unk
 export async function refreshRemoteRoutes(
   lx: LxHost,
   scriptInfo: LxScriptInfo | undefined,
-  onRoutesLoaded: (routes: RouteTable) => void,
+  onRoutesLoaded: (routes: RouteTable, pinned: Partial<Record<Platform, string[]>>) => void,
   timeoutMs = 3000,
 ): Promise<boolean> {
   const customUrl = scriptInfo?.rawScript ? extractHeaderTag(scriptInfo.rawScript, 'config_url') : '';
@@ -72,7 +87,7 @@ export async function refreshRemoteRoutes(
     try {
       const payload = (await fetchJsonViaLx(lx, url, timeoutMs)) as Partial<RouteManifest> | null;
       if (payload && isValidRouteTable(payload.routes)) {
-        onRoutesLoaded(payload.routes);
+        onRoutesLoaded(payload.routes, extractPinnedByPlatform(payload));
         return true;
       }
     } catch {

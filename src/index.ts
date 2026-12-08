@@ -53,6 +53,10 @@ async function initRouter(
     verifyTimeoutMs: 1500,
     minAudioBytes: 500_000,
     enableStreamVerify: true,
+    highQualityTopK: 3,
+    defaultHedgeDelayMs: 1500,
+    cacheTtlMs: 300_000,
+    enableHedge: true,
     onLog: (msg) => {
       try {
         console.log(msg);
@@ -62,8 +66,8 @@ async function initRouter(
     },
   });
 
-  void refreshRemoteRoutes(lx, lx.currentScriptInfo, (nextRoutes) => {
-    router.updateRouteTable(nextRoutes);
+  void refreshRemoteRoutes(lx, lx.currentScriptInfo, (nextRoutes, pinned) => {
+    router.updateRouteTable(nextRoutes, pinned);
   }).catch(() => false);
 
   return router;

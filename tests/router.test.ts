@@ -56,24 +56,24 @@ describe('SourceRouter', () => {
     expect(r1.providerId).toBe('B');
     expect(callLog).toEqual(['A', 'B']);
 
-    // 2nd playback during cooldown: A is skipped in 0ms, B serves directly
+    // 2nd playback (different track) during cooldown: A is skipped in 0ms, B serves directly
     now += 2000;
     callLog.length = 0;
-    const r2 = await router.resolve('wy', { songmid: '1' }, 'flac');
+    const r2 = await router.resolve('wy', { songmid: '2' }, 'flac');
     expect(r2.providerId).toBe('B');
     expect(callLog).toEqual(['B']);
 
-    // 3rd playback after cooldown expires and A recovers: half-open probe succeeds -> switches back to A
+    // 3rd playback (different track) after cooldown expires and A recovers: half-open probe succeeds -> switches back to A
     now += 4000;
     aHealthy = true;
     callLog.length = 0;
-    const r3 = await router.resolve('wy', { songmid: '1' }, 'flac');
+    const r3 = await router.resolve('wy', { songmid: '3' }, 'flac');
     expect(r3.providerId).toBe('A');
     expect(callLog).toEqual(['A']);
 
     // Subsequent playback stays on A
     callLog.length = 0;
-    const r4 = await router.resolve('wy', { songmid: '1' }, 'flac');
+    const r4 = await router.resolve('wy', { songmid: '4' }, 'flac');
     expect(r4.providerId).toBe('A');
     expect(callLog).toEqual(['A']);
   });
@@ -227,5 +227,134 @@ describe('SourceRouter', () => {
       info: { type: '128k', musicInfo: { songmid: '1' } },
     });
     expect(resolved).toBe('https://cdn.example.com/ok.mp3');
+  });
+
+  it('does NOT trip circuit on TrackMiss (e.g. trial clip or missing song)', async () => {
+    let songId = 'miss';
+    const provA = makeProvider('A', { kw: ['flac'] }, async () => {
+      if (songId === 'miss') throw new Error('歌曲不存在');
+      return 'https://cdn.example.com/a-hit.flac';
+    });
+    const provB = makeProvider('B', { kw: ['flac'] }, async () => 'https://cdn.example.com/b.flac');
+
+    const cb = new CircuitBreaker();
+    const router = new SourceRouter(
+      [provA, provB],
+      { ...emptyRoutes, kw: ['A', 'B'] },
+      okLxRequest,
+      { enableHedge: false },
+      cb,
+    );
+
+    // 1st song misses on A -> falls back to B, but A's circuit stays closed
+    const r1 = await router.resolve('kw', { songmid: 'miss' }, 'flac');
+    expect(r1.providerId).toBe('B');
+    expect(cb.canAttempt('A', 'kw')).toBe('closed');
+
+    // 2nd song hits A immediately without penalty
+    songId = 'hit';
+    const r2 = await router.resolve('kw', { songmid: 'hit' }, 'flac');
+    expect(r2.providerId).toBe('A');
+  });
+
+  it('triggers hedged secondary provider when primary exceeds hedge threshold, and stays single-shot when fast', async () => {
+    const calls: string[] = [];
+    let primaryDelay = 10;
+
+    const provA = makeProvider('A', { wy: ['flac'] }, async () => {
+      calls.push('A');
+      await new Promise((r) => setTimeout(r, primaryDelay));
+      return 'https://cdn.example.com/a.flac';
+    });
+    const provB = makeProvider('B', { wy: ['flac'] }, async () => {
+      calls.push('B');
+      await new Promise((r) => setTimeout(r, 10));
+      return 'https://cdn.example.com/b.flac';
+    });
+
+    const router = new SourceRouter(
+      [provA, provB],
+      { ...emptyRoutes, wy: ['A', 'B'] },
+      okLxRequest,
+      { defaultHedgeDelayMs: 60, enableHedge: true },
+    );
+
+    // Fast primary (10ms < 60ms) -> secondary B is never called
+    const fast = await router.resolve('wy', { songmid: 'fast1' }, 'flac');
+    expect(fast.providerId).toBe('A');
+    expect(calls).toEqual(['A']);
+
+    // Slow primary (180ms > 60ms) -> secondary B hedges and wins
+    calls.length = 0;
+    primaryDelay = 180;
+    const hedged = await router.resolve('wy', { songmid: 'slow1' }, 'flac');
+    expect(hedged.providerId).toBe('B');
+    expect(calls).toEqual(['A', 'B']);
+  });
+
+  it('prunes high-quality attempts to top-K before stepping down to 128k', async () => {
+    const order: string[] = [];
+    const makeFailing = (id: string, quals: Quality[]) =>
+      makeProvider(id, { tx: quals }, async (_pf, q) => {
+        order.push(`${id}:${q}`);
+        if (q === '128k' && id === 'P4') return 'https://cdn.example.com/p4-128.mp3';
+        throw new Error('歌曲不存在');
+      });
+
+    const router = new SourceRouter(
+      [
+        makeFailing('P1', ['flac', '128k']),
+        makeFailing('P2', ['flac', '128k']),
+        makeFailing('P3', ['flac', '128k']),
+        makeFailing('P4', ['flac', '128k']),
+      ],
+      { ...emptyRoutes, tx: ['P1', 'P2', 'P3', 'P4'] },
+      okLxRequest,
+      { highQualityTopK: 2, enableHedge: false },
+    );
+
+    const res = await router.resolve('tx', { songmid: 'prune1' }, 'flac');
+    expect(res.providerId).toBe('P4');
+    expect(res.quality).toBe('128k');
+    // P3 and P4 must NOT be tried at flac because highQualityTopK = 2
+    expect(order).toEqual(['P1:flac', 'P2:flac', 'P1:128k', 'P2:128k', 'P3:128k', 'P4:128k']);
+  });
+
+  it('cancels superseded request when user skips rapidly and serves replays from TTL cache', async () => {
+    const provA = makeProvider('A', { kw: ['flac'] }, async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      return 'https://cdn.example.com/cached.flac';
+    });
+
+    let now = 10_000;
+    let resolveCalls = 0;
+    const countingA: Provider = {
+      ...provA,
+      resolveMusicUrl: async (pf, info, q) => {
+        resolveCalls += 1;
+        return provA.resolveMusicUrl(pf, info, q);
+      },
+    };
+
+    const router = new SourceRouter(
+      [countingA],
+      { ...emptyRoutes, kw: ['A'] },
+      okLxRequest,
+      { enableHedge: false, cacheTtlMs: 60_000, now: () => now },
+    );
+
+    const firstPromise = router.resolve('kw', { songmid: 'song1' }, 'flac');
+    const secondPromise = router.resolve('kw', { songmid: 'song2' }, 'flac');
+
+    await expect(firstPromise).rejects.toThrow('superseded_by_newer_request');
+    const r2 = await secondPromise;
+    expect(r2.url).toBe('https://cdn.example.com/cached.flac');
+
+    // Replay song2 within TTL -> cache hit, zero new provider calls
+    const prevCalls = resolveCalls;
+    now += 5000;
+    const r2Replay = await router.resolve('kw', { songmid: 'song2' }, 'flac');
+    expect(r2Replay.attempts[0]?.reason).toBe('cache_hit');
+    expect(resolveCalls).toBe(prevCalls);
   });
 });

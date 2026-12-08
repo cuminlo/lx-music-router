@@ -1,12 +1,10 @@
-name: Daily Provider Probe & Route Update
+name: Manual Provider Probe Report
 
 on:
-  schedule:
-    - cron: '0 21 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   probe:
@@ -18,16 +16,9 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - run: npm run sync-sources
-      - run: npm run benchmark
-      - run: npm run build
       - run: npm test
-      - name: Commit updated routes and bundle
+      - run: npm run typecheck
+      - name: Run probe (report-only, never overwrites domestic routes)
         run: |
-          if [ -n "$(git status --porcelain dist/ BENCHMARK.md sources/vendors/)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add dist/ BENCHMARK.md sources/vendors/
-            git commit -m "chore: update daily provider benchmark and bundle"
-            git push
-          fi
+          npm run benchmark
+          cat BENCHMARK.md >> "$GITHUB_STEP_SUMMARY"

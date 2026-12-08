@@ -188,6 +188,11 @@ export interface RouterOptions {
   verifyTimeoutMs?: number;
   minAudioBytes?: number;
   enableStreamVerify?: boolean;
+  highQualityTopK?: number;
+  defaultHedgeDelayMs?: number;
+  cacheTtlMs?: number;
+  enableHedge?: boolean;
+  pinnedByPlatform?: Partial<Record<Platform, string[]>>;
   now?: () => number;
   onLog?: (message: string) => void;
 }

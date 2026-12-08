@@ -67,7 +67,7 @@
       "file": "sources/vendors/yuningxi.js",
       "sourceUrl": "https://raw.githubusercontent.com/pdone/lx-music-source/main/yuningxi/latest.js",
       "origin": "pdone/lx-music-source",
-      "enabled": true,
+      "enabled": false,
       "pin": {},
       "disablePlatforms": []
     },
@@ -97,7 +97,7 @@
       "file": "sources/vendors/sixyin.js",
       "sourceUrl": "",
       "origin": "local-lx-export",
-      "enabled": true,
+      "enabled": false,
       "pin": {},
       "disablePlatforms": []
     },
