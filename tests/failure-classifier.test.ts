@@ -9,6 +9,9 @@ describe('classifyFailure', () => {
     expect(classifyFailure('empty_url')).toBe('track_miss');
     expect(classifyFailure('source not match')).toBe('track_miss');
     expect(classifyFailure('无可用地址')).toBe('track_miss');
+    expect(classifyFailure('30020')).toBe('track_miss');
+    expect(classifyFailure('后端失败: 取流失败')).toBe('track_miss');
+    expect(classifyFailure('酷狗接口获取失败')).toBe('track_miss');
   });
 
   it('classifies HTTP/network/relay/rate-limit errors as provider_fault even if wrapped in missing-song wording', () => {

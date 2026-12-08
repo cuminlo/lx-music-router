@@ -258,13 +258,36 @@ export class SourceRouter {
         throw new Error(errMsg);
       }
 
-      const eligible = rankedIds.filter((id) => {
+      const supportedIds = rankedIds.filter((id) => {
         const p = this.providers.get(id);
-        if (!p || !p.supports(platform, quality)) return false;
-        return this.breaker.canAttempt(id, platform, this.now()) !== 'open';
+        return Boolean(p && p.supports(platform, quality));
       });
+      const healthyIds = supportedIds.filter(
+        (id) => this.breaker.canAttempt(id, platform, this.now()) !== 'open',
+      );
 
-      const candidates = quality === '128k' ? eligible : eligible.slice(0, this.highQualityTopK);
+      let candidates: string[];
+      let forceEmergency = false;
+      if (healthyIds.length > 0) {
+        candidates = quality === '128k' ? healthyIds : healthyIds.slice(0, this.highQualityTopK);
+      } else if (supportedIds.length > 0) {
+        // All-open failsafe: pick up to 2 providers with earliest cooldown expiration
+        const nowTs = this.now();
+        const idxMap = new Map<string, number>();
+        supportedIds.forEach((id, i) => idxMap.set(id, i));
+        candidates = [...supportedIds]
+          .sort((a, b) => {
+            const ca = this.breaker.getSnapshot(a, platform, nowTs).cooldownUntil ?? 0;
+            const cb = this.breaker.getSnapshot(b, platform, nowTs).cooldownUntil ?? 0;
+            if (ca !== cb) return ca - cb;
+            return (idxMap.get(a) ?? 0) - (idxMap.get(b) ?? 0);
+          })
+          .slice(0, 2);
+        forceEmergency = true;
+      } else {
+        candidates = [];
+      }
+
       const winner = await this.tryQualityTier(
         platform,
         musicInfo,
@@ -273,6 +296,7 @@ export class SourceRouter {
         startedAt,
         gen,
         attempts,
+        forceEmergency,
       );
 
       if (gen !== this.generation) {
@@ -305,6 +329,7 @@ export class SourceRouter {
     startedAt: number,
     gen: number,
     attempts: ResolveAttempt[],
+    forceEmergency = false,
   ): Promise<{ url: string; providerId: string; quality: Quality } | null> {
     if (candidates.length === 0) return null;
 
@@ -315,7 +340,7 @@ export class SourceRouter {
       const secondaryId = candidates[1];
       const hedgeDelayMs = this.adaptive.getHedgeDelayMs(primaryId, platform);
 
-      const p1 = this.attemptOne(primaryId, platform, musicInfo, quality, startedAt, gen, attempts);
+      const p1 = this.attemptOne(primaryId, platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
       const race = await waitFirstOrTimeout(p1, hedgeDelayMs);
 
       if (gen !== this.generation) return null;
@@ -328,7 +353,7 @@ export class SourceRouter {
         startIdx = 1;
       } else {
         // Primary exceeded dynamic P90 hedge threshold -> launch secondary concurrently
-        const p2 = this.attemptOne(secondaryId, platform, musicInfo, quality, startedAt, gen, attempts);
+        const p2 = this.attemptOne(secondaryId, platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
         const { winner } = await raceFirstOk(p1, p2);
         if (gen !== this.generation) return null;
         if (winner && winner.ok) {
@@ -342,7 +367,7 @@ export class SourceRouter {
       if (gen !== this.generation) return null;
       if (this.now() - startedAt >= this.totalBudgetMs) return null;
 
-      const res = await this.attemptOne(candidates[i], platform, musicInfo, quality, startedAt, gen, attempts);
+      const res = await this.attemptOne(candidates[i], platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
       if (res.ok) {
         return { url: res.url, providerId: res.providerId, quality: res.quality };
       }
@@ -359,6 +384,7 @@ export class SourceRouter {
     startedAt: number,
     gen: number,
     attempts: ResolveAttempt[],
+    forceEmergency = false,
   ): Promise<AttemptOutcome> {
     if (gen !== this.generation) {
       return { ok: false, providerId, quality, ms: 0, reason: 'superseded', cancelled: true };
@@ -371,11 +397,13 @@ export class SourceRouter {
 
     const attemptNow = this.now();
     const state = this.breaker.canAttempt(providerId, platform, attemptNow);
-    if (state === 'open') {
-      return { ok: false, providerId, quality, ms: 0, reason: 'circuit_open' };
-    }
-    if (state === 'half-open' && !this.breaker.markProbeStarted(providerId, platform, attemptNow)) {
-      return { ok: false, providerId, quality, ms: 0, reason: 'circuit_open' };
+    if (!forceEmergency) {
+      if (state === 'open') {
+        return { ok: false, providerId, quality, ms: 0, reason: 'circuit_open' };
+      }
+      if (state === 'half-open' && !this.breaker.markProbeStarted(providerId, platform, attemptNow)) {
+        return { ok: false, providerId, quality, ms: 0, reason: 'circuit_open' };
+      }
     }
 
     const attemptStart = this.now();

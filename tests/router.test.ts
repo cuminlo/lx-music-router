@@ -357,4 +357,35 @@ describe('SourceRouter', () => {
     expect(r2Replay.attempts[0]?.reason).toBe('cache_hit');
     expect(resolveCalls).toBe(prevCalls);
   });
+
+  it('triggers all-open failsafe instead of throwing no eligible providers when all circuits are open', async () => {
+    let now = 10_000;
+    let bRecovered = false;
+    const provA = makeProvider('A', { kg: ['flac'] }, async () => {
+      throw new Error('http_502');
+    });
+    const provB = makeProvider('B', { kg: ['flac'] }, async () => {
+      if (!bRecovered) throw new Error('http_502');
+      return 'https://cdn.example.com/b-recovered.flac';
+    });
+
+    const cb = new CircuitBreaker({ backoffScheduleMs: [60_000] });
+    // Pre-trip both providers at slightly different times so B expires earlier
+    cb.recordFailure('B', 'kg', 'http_502', { now: 9_000 });
+    cb.recordFailure('A', 'kg', 'http_502', { now: 9_500 });
+
+    const router = new SourceRouter(
+      [provA, provB],
+      { ...emptyRoutes, kg: ['A', 'B'] },
+      okLxRequest,
+      { enableHedge: false, now: () => now },
+      cb,
+    );
+
+    // Even with all circuits open, router must still probe instead of returning "no eligible providers"
+    bRecovered = true;
+    const res = await router.resolve('kg', { songmid: 'dj1' }, 'flac');
+    expect(res.providerId).toBe('B');
+    expect(cb.canAttempt('B', 'kg', now)).toBe('closed');
+  });
 });
