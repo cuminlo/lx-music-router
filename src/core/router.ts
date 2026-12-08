@@ -38,76 +38,48 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-type AttemptOutcome =
-  | { ok: true; url: string; providerId: string; quality: Quality; ms: number; reason: string }
-  | { ok: false; providerId: string; quality: Quality; ms: number; reason: string; cancelled?: boolean };
-
-function waitFirstOrTimeout<T>(
-  promise: Promise<T>,
-  delayMs: number,
-): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
-  return new Promise((resolve) => {
-    let done = false;
-    const timer = setTimeout(() => {
-      if (!done) {
-        done = true;
-        resolve({ timedOut: true });
-      }
-    }, delayMs);
-
-    promise.then(
-      (value) => {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          resolve({ timedOut: false, value });
-        }
-      },
-      () => {
-        // Attempt promises always resolve to AttemptOutcome, but guard anyway
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          resolve({ timedOut: true });
-        }
-      },
-    );
-  });
+function isBetterQuality(candidate: Quality, current: Quality): boolean {
+  const idxA = QUALITY_ORDER.indexOf(candidate);
+  const idxB = QUALITY_ORDER.indexOf(current);
+  if (idxA === -1) return false;
+  if (idxB === -1) return true;
+  return idxA < idxB;
 }
 
-function raceFirstOk(
-  p1: Promise<AttemptOutcome>,
-  p2: Promise<AttemptOutcome>,
-): Promise<{ winner: AttemptOutcome | null }> {
-  return new Promise((resolve) => {
-    let remaining = 2;
-    let settled = false;
-
-    const onResult = (res: AttemptOutcome) => {
-      if (settled) return;
-      if (res.ok) {
-        settled = true;
-        resolve({ winner: res });
-        return;
-      }
-      remaining -= 1;
-      if (remaining === 0) {
-        settled = true;
-        resolve({ winner: null });
-      }
-    };
-
-    void p1.then(onResult);
-    void p2.then(onResult);
-  });
+function meetsRequestedQuality(delivered: Quality, requested: Quality): boolean {
+  const idxA = QUALITY_ORDER.indexOf(delivered);
+  const idxB = QUALITY_ORDER.indexOf(requested);
+  if (idxA === -1 || idxB === -1) return delivered === requested;
+  return idxA <= idxB;
 }
+
+type AttemptSuccess = {
+  ok: true;
+  url: string;
+  providerId: string;
+  quality: Quality;
+  ms: number;
+  reason: string;
+};
+
+type AttemptFailure = {
+  ok: false;
+  providerId: string;
+  quality: Quality;
+  ms: number;
+  reason: string;
+  cancelled?: boolean;
+};
+
+type AttemptOutcome = AttemptSuccess | AttemptFailure;
 
 /**
- * Orchestrates musicUrl resolution across ordered providers using:
- * - adaptive window ranking + dynamic P90 hedged requests
- * - TrackMiss vs ProviderFault taxonomy (only faults trip per-platform circuits)
- * - high-quality tier pruning (top-K) + quality-first downgrade
- * - rapid-skip generation cancellation + bounded in-memory TTL cache
+ * Playability-first musicUrl router using:
+ * - dynamic time-decayed EWMA provider ranking (65% playability / 20% speed / 15% quality)
+ * - tiered concurrent batch racing (default batchSize=2, maxBatches=3)
+ * - 500ms quality grace window when fallback quality arrives before lossless
+ * - TrackMiss vs ProviderFault circuit isolation + all-open failsafe
+ * - rapid-skip generation cancellation + 5-minute in-memory TTL cache
  */
 export class SourceRouter {
   private readonly providers = new Map<string, Provider>();
@@ -118,12 +90,14 @@ export class SourceRouter {
   private readonly cache: TtlCache<{ url: string; providerId: string; quality: Quality }>;
   private readonly lxRequest: LxRequestFn;
   private readonly attemptTimeoutMs: number;
+  private readonly batchTimeoutMs: number;
   private readonly totalBudgetMs: number;
   private readonly verifyTimeoutMs: number;
   private readonly minAudioBytes: number;
   private readonly enableStreamVerify: boolean;
-  private readonly highQualityTopK: number;
-  private readonly enableHedge: boolean;
+  private readonly batchSize: number;
+  private readonly maxBatches: number;
+  private readonly graceWindowMs: number;
   private readonly now: () => number;
   private readonly onLog?: (message: string) => void;
   private generation = 0;
@@ -141,16 +115,18 @@ export class SourceRouter {
     }
     this.routeTable = routeTable;
     this.breaker = breaker;
-    this.adaptive = adaptive ?? new AdaptiveStats({ defaultHedgeDelayMs: options.defaultHedgeDelayMs ?? 1500 });
+    this.adaptive = adaptive ?? new AdaptiveStats({ halfLifeMs: options.ewmaHalfLifeMs ?? 600_000 });
     this.cache = new TtlCache(options.cacheTtlMs ?? 300_000, 200);
     this.lxRequest = lxRequest;
-    this.attemptTimeoutMs = options.attemptTimeoutMs ?? 4000;
-    this.totalBudgetMs = options.totalBudgetMs ?? 12000;
+    this.batchTimeoutMs = options.batchTimeoutMs ?? 2500;
+    this.attemptTimeoutMs = options.attemptTimeoutMs ?? this.batchTimeoutMs;
+    this.totalBudgetMs = options.totalBudgetMs ?? 8000;
     this.verifyTimeoutMs = options.verifyTimeoutMs ?? 1500;
     this.minAudioBytes = options.minAudioBytes ?? 500_000;
     this.enableStreamVerify = options.enableStreamVerify ?? true;
-    this.highQualityTopK = options.highQualityTopK ?? 3;
-    this.enableHedge = options.enableHedge ?? true;
+    this.batchSize = Math.max(1, options.batchSize ?? 2);
+    this.maxBatches = Math.max(1, options.maxBatches ?? 5);
+    this.graceWindowMs = Math.max(0, options.graceWindowMs ?? 500);
     this.now = options.now ?? (() => Date.now());
     this.onLog = options.onLog;
     if (options.pinnedByPlatform) {
@@ -218,6 +194,11 @@ export class SourceRouter {
     return `${platform}:${songKey}:${quality}`;
   }
 
+  private getEligibleQualities(provider: Provider, platform: Platform, requested: Quality): Quality[] {
+    const chain = buildQualityDowngradeChain(requested);
+    return chain.filter((q) => provider.supports(platform, q));
+  }
+
   async resolve(
     platform: Platform,
     musicInfo: MusicInfo,
@@ -242,58 +223,65 @@ export class SourceRouter {
       }
     }
 
-    const qualityChain = buildQualityDowngradeChain(requestedQuality);
     const baseOrder = this.routeTable[platform] || [];
     const pinnedSet = this.pinnedByPlatform.get(platform) ?? new Set<string>();
-    const rankedIds = this.adaptive.rankProviders(platform, baseOrder, pinnedSet);
+    const rankedIds = this.adaptive.rankProviders(platform, baseOrder, pinnedSet, startedAt);
     const attempts: ResolveAttempt[] = [];
 
-    for (const quality of qualityChain) {
+    const supportedIds = rankedIds.filter((id) => {
+      const p = this.providers.get(id);
+      return Boolean(p && this.getEligibleQualities(p, platform, requestedQuality).length > 0);
+    });
+
+    const healthyIds = supportedIds.filter(
+      (id) => this.breaker.canAttempt(id, platform, this.now()) !== 'open',
+    );
+
+    let orderedCandidates: string[];
+    let forceEmergency = false;
+    if (healthyIds.length > 0) {
+      orderedCandidates = healthyIds;
+    } else if (supportedIds.length > 0) {
+      const nowTs = this.now();
+      const idxMap = new Map<string, number>();
+      supportedIds.forEach((id, i) => idxMap.set(id, i));
+      orderedCandidates = [...supportedIds]
+        .sort((a, b) => {
+          const ca = this.breaker.getSnapshot(a, platform, nowTs).cooldownUntil ?? 0;
+          const cb = this.breaker.getSnapshot(b, platform, nowTs).cooldownUntil ?? 0;
+          if (ca !== cb) return ca - cb;
+          return (idxMap.get(a) ?? 0) - (idxMap.get(b) ?? 0);
+        })
+        .slice(0, this.batchSize);
+      forceEmergency = true;
+    } else {
+      this.emitLog(platform, musicInfo, requestedQuality, null, attempts, startedAt);
+      throw new Error(this.formatError(platform, attempts, 'all_providers_failed'));
+    }
+
+    const batches: string[][] = [];
+    for (let i = 0; i < orderedCandidates.length && batches.length < this.maxBatches; i += this.batchSize) {
+      batches.push(orderedCandidates.slice(i, i + this.batchSize));
+    }
+
+    for (const batchIds of batches) {
       if (gen !== this.generation) {
         throw new Error('superseded_by_newer_request');
       }
-      if (this.now() - startedAt >= this.totalBudgetMs) {
+      const elapsed = this.now() - startedAt;
+      if (elapsed >= this.totalBudgetMs) {
         const errMsg = this.formatError(platform, attempts, 'total_budget_exceeded');
         this.emitLog(platform, musicInfo, requestedQuality, null, attempts, startedAt);
         throw new Error(errMsg);
       }
 
-      const supportedIds = rankedIds.filter((id) => {
-        const p = this.providers.get(id);
-        return Boolean(p && p.supports(platform, quality));
-      });
-      const healthyIds = supportedIds.filter(
-        (id) => this.breaker.canAttempt(id, platform, this.now()) !== 'open',
-      );
-
-      let candidates: string[];
-      let forceEmergency = false;
-      if (healthyIds.length > 0) {
-        candidates = quality === '128k' ? healthyIds : healthyIds.slice(0, this.highQualityTopK);
-      } else if (supportedIds.length > 0) {
-        // All-open failsafe: pick up to 2 providers with earliest cooldown expiration
-        const nowTs = this.now();
-        const idxMap = new Map<string, number>();
-        supportedIds.forEach((id, i) => idxMap.set(id, i));
-        candidates = [...supportedIds]
-          .sort((a, b) => {
-            const ca = this.breaker.getSnapshot(a, platform, nowTs).cooldownUntil ?? 0;
-            const cb = this.breaker.getSnapshot(b, platform, nowTs).cooldownUntil ?? 0;
-            if (ca !== cb) return ca - cb;
-            return (idxMap.get(a) ?? 0) - (idxMap.get(b) ?? 0);
-          })
-          .slice(0, 2);
-        forceEmergency = true;
-      } else {
-        candidates = [];
-      }
-
-      const winner = await this.tryQualityTier(
+      const batchDeadlineMs = Math.min(this.now() + this.batchTimeoutMs, startedAt + this.totalBudgetMs);
+      const winner = await this.runBatch(
         platform,
         musicInfo,
-        quality,
-        candidates,
-        startedAt,
+        requestedQuality,
+        batchIds,
+        batchDeadlineMs,
         gen,
         attempts,
         forceEmergency,
@@ -305,7 +293,11 @@ export class SourceRouter {
 
       if (winner) {
         if (cacheKey) {
-          this.cache.set(cacheKey, { url: winner.url, providerId: winner.providerId, quality: winner.quality }, this.now());
+          this.cache.set(
+            cacheKey,
+            { url: winner.url, providerId: winner.providerId, quality: winner.quality },
+            this.now(),
+          );
         }
         this.emitLog(platform, musicInfo, requestedQuality, winner, attempts, startedAt);
         return {
@@ -321,59 +313,157 @@ export class SourceRouter {
     throw new Error(this.formatError(platform, attempts, 'all_providers_failed'));
   }
 
-  private async tryQualityTier(
+  private runBatch(
     platform: Platform,
     musicInfo: MusicInfo,
-    quality: Quality,
-    candidates: readonly string[],
-    startedAt: number,
+    requestedQuality: Quality,
+    batchIds: readonly string[],
+    batchDeadlineMs: number,
     gen: number,
     attempts: ResolveAttempt[],
-    forceEmergency = false,
-  ): Promise<{ url: string; providerId: string; quality: Quality } | null> {
-    if (candidates.length === 0) return null;
+    forceEmergency: boolean,
+  ): Promise<AttemptSuccess | null> {
+    if (batchIds.length === 0) return Promise.resolve(null);
 
-    let startIdx = 0;
+    return new Promise((resolve) => {
+      let settled = false;
+      let pendingCount = batchIds.length;
+      let best: AttemptSuccess | null = null;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      let batchTimer: ReturnType<typeof setTimeout> | null = null;
 
-    if (this.enableHedge && candidates.length >= 2) {
-      const primaryId = candidates[0];
-      const secondaryId = candidates[1];
-      const hedgeDelayMs = this.adaptive.getHedgeDelayMs(primaryId, platform);
+      const finish = (winner: AttemptSuccess | null) => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        if (batchTimer) clearTimeout(batchTimer);
+        resolve(winner);
+      };
 
-      const p1 = this.attemptOne(primaryId, platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
-      const race = await waitFirstOrTimeout(p1, hedgeDelayMs);
+      const batchWindowMs = Math.max(100, batchDeadlineMs - this.now());
+      batchTimer = setTimeout(() => finish(best), batchWindowMs);
 
-      if (gen !== this.generation) return null;
+      const useComplementaryFallback =
+        batchIds.length >= 2 && isBetterQuality(requestedQuality, '320k');
 
-      if (!race.timedOut) {
-        if (race.value.ok) {
-          return { url: race.value.url, providerId: race.value.providerId, quality: race.value.quality };
-        }
-        // Primary already failed before hedgeDelayMs; continue sequentially from index 1
-        startIdx = 1;
-      } else {
-        // Primary exceeded dynamic P90 hedge threshold -> launch secondary concurrently
-        const p2 = this.attemptOne(secondaryId, platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
-        const { winner } = await raceFirstOk(p1, p2);
-        if (gen !== this.generation) return null;
-        if (winner && winner.ok) {
-          return { url: winner.url, providerId: winner.providerId, quality: winner.quality };
-        }
-        startIdx = 2;
-      }
+      batchIds.forEach((providerId, slotIdx) => {
+        const slotTargetQuality: Quality =
+          useComplementaryFallback && slotIdx >= 1 ? '320k' : requestedQuality;
+
+        void this.resolveProviderBestEffort(
+          providerId,
+          platform,
+          musicInfo,
+          slotTargetQuality,
+          requestedQuality,
+          batchDeadlineMs,
+          gen,
+          attempts,
+          forceEmergency,
+        )
+          .then((res) => {
+            pendingCount -= 1;
+            if (settled) return;
+            if (gen !== this.generation) {
+              finish(null);
+              return;
+            }
+
+            if (res.ok) {
+              if (!best || isBetterQuality(res.quality, best.quality)) {
+                best = res;
+              }
+              if (meetsRequestedQuality(best.quality, requestedQuality) || pendingCount === 0) {
+                finish(best);
+                return;
+              }
+              if (!graceTimer) {
+                const rem = Math.max(0, batchDeadlineMs - this.now());
+                if (this.graceWindowMs <= 0 || rem <= 0) {
+                  finish(best);
+                  return;
+                }
+                graceTimer = setTimeout(() => finish(best), Math.min(this.graceWindowMs, rem));
+              }
+              return;
+            }
+
+            if (pendingCount === 0) {
+              finish(best);
+            }
+          })
+          .catch(() => {
+            pendingCount -= 1;
+            if (!settled && pendingCount === 0) {
+              finish(best);
+            }
+          });
+      });
+    });
+  }
+
+  private async resolveProviderBestEffort(
+    providerId: string,
+    platform: Platform,
+    musicInfo: MusicInfo,
+    targetQuality: Quality,
+    maxAllowedQuality: Quality,
+    batchDeadlineMs: number,
+    gen: number,
+    attempts: ResolveAttempt[],
+    forceEmergency: boolean,
+  ): Promise<AttemptOutcome> {
+    const provider = this.providers.get(providerId);
+    if (!provider) {
+      return { ok: false, providerId, quality: targetQuality, ms: 0, reason: 'missing_provider' };
     }
 
-    for (let i = startIdx; i < candidates.length; i += 1) {
-      if (gen !== this.generation) return null;
-      if (this.now() - startedAt >= this.totalBudgetMs) return null;
-
-      const res = await this.attemptOne(candidates[i], platform, musicInfo, quality, startedAt, gen, attempts, forceEmergency);
-      if (res.ok) {
-        return { url: res.url, providerId: res.providerId, quality: res.quality };
-      }
+    let eligibleQuals = this.getEligibleQualities(provider, platform, targetQuality);
+    if (eligibleQuals.length === 0) {
+      // If fallback target (e.g. 320k/128k) isn't supported by this provider, fall back to its highest under maxAllowedQuality
+      eligibleQuals = this.getEligibleQualities(provider, platform, maxAllowedQuality);
+    }
+    if (eligibleQuals.length === 0) {
+      return { ok: false, providerId, quality: targetQuality, ms: 0, reason: 'unsupported_quality' };
     }
 
-    return null;
+    const primaryQ = eligibleQuals[0];
+    const first = await this.attemptOne(
+      providerId,
+      platform,
+      musicInfo,
+      primaryQ,
+      batchDeadlineMs,
+      gen,
+      attempts,
+      forceEmergency,
+    );
+
+    if (first.ok || first.cancelled) {
+      return first;
+    }
+
+    // If lossless/320k missed for this specific track, immediately fall back to 128k inside the same batch
+    if (
+      classifyFailure(first.reason) === 'track_miss' &&
+      primaryQ !== '128k' &&
+      eligibleQuals.includes('128k') &&
+      gen === this.generation &&
+      batchDeadlineMs - this.now() > 300
+    ) {
+      return this.attemptOne(
+        providerId,
+        platform,
+        musicInfo,
+        '128k',
+        batchDeadlineMs,
+        gen,
+        attempts,
+        forceEmergency,
+      );
+    }
+
+    return first;
   }
 
   private async attemptOne(
@@ -381,7 +471,7 @@ export class SourceRouter {
     platform: Platform,
     musicInfo: MusicInfo,
     quality: Quality,
-    startedAt: number,
+    deadlineMs: number,
     gen: number,
     attempts: ResolveAttempt[],
     forceEmergency = false,
@@ -407,7 +497,7 @@ export class SourceRouter {
     }
 
     const attemptStart = this.now();
-    const remainingBudget = Math.max(200, this.totalBudgetMs - (attemptStart - startedAt));
+    const remainingBudget = Math.max(200, deadlineMs - attemptStart);
     const timeoutMs = Math.min(this.attemptTimeoutMs, remainingBudget);
 
     try {
@@ -417,11 +507,18 @@ export class SourceRouter {
         'attempt_timeout',
       );
       if (gen !== this.generation) {
-        return { ok: false, providerId, quality, ms: this.now() - attemptStart, reason: 'superseded', cancelled: true };
+        return {
+          ok: false,
+          providerId,
+          quality,
+          ms: this.now() - attemptStart,
+          reason: 'superseded',
+          cancelled: true,
+        };
       }
 
       const verify = await verifyPlayableUrl(url, this.lxRequest, {
-        timeoutMs: Math.min(this.verifyTimeoutMs, Math.max(200, this.totalBudgetMs - (this.now() - startedAt))),
+        timeoutMs: Math.min(this.verifyTimeoutMs, Math.max(200, deadlineMs - this.now())),
         minAudioBytes: this.minAudioBytes,
         enableStreamVerify: this.enableStreamVerify,
       });
@@ -429,27 +526,33 @@ export class SourceRouter {
       const ms = this.now() - attemptStart;
       if (verify.valid) {
         this.breaker.recordSuccess(providerId, platform);
-        this.adaptive.record(providerId, platform, true, ms);
+        this.adaptive.record(providerId, platform, true, ms, quality, this.now());
         attempts.push({ providerId, quality, ok: true, ms, reason: verify.reason });
         return { ok: true, url: url.trim(), providerId, quality, ms, reason: verify.reason };
       }
 
-      this.recordFailureByKind(providerId, platform, verify.reason, ms);
+      this.recordFailureByKind(providerId, platform, verify.reason, ms, quality);
       attempts.push({ providerId, quality, ok: false, ms, reason: verify.reason });
       return { ok: false, providerId, quality, ms, reason: verify.reason };
     } catch (err) {
       const ms = this.now() - attemptStart;
       const reason = err instanceof Error ? err.message : String(err);
-      this.recordFailureByKind(providerId, platform, reason, ms);
+      this.recordFailureByKind(providerId, platform, reason, ms, quality);
       attempts.push({ providerId, quality, ok: false, ms, reason });
       return { ok: false, providerId, quality, ms, reason };
     }
   }
 
-  private recordFailureByKind(providerId: string, platform: Platform, reason: string, ms: number): void {
+  private recordFailureByKind(
+    providerId: string,
+    platform: Platform,
+    reason: string,
+    ms: number,
+    quality: Quality,
+  ): void {
     const kind = classifyFailure(reason);
-    this.adaptive.record(providerId, platform, false, ms);
     if (kind === 'provider_fault') {
+      this.adaptive.record(providerId, platform, false, ms, quality, this.now());
       this.breaker.recordFailure(providerId, platform, reason, { now: this.now() });
     }
   }

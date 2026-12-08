@@ -112,7 +112,7 @@ ${raw}
 
   const headerBanner = `/*!
  * @name LX Music Router (多源聚合路由)
- * @description 集成多上游音源：first 优先回切、分平台熔断隔离、防试听校验与远程路由热更新
+ * @description 能播优先、其次音质：动态分批并发 + 500ms 音质宽限窗 + 时间衰减 EWMA + 分平台熔断隔离
  * @version v${pkg.version}
  * @author CuminLo
  * @homepage https://github.com/CuminLo/lx-music-router

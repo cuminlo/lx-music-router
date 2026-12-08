@@ -48,15 +48,17 @@ async function initRouter(
   const providers: Provider[] = mounted.filter((p): p is Provider => p !== null);
 
   const router = new SourceRouter(providers, embeddedRoutes, lx.request.bind(lx), {
-    attemptTimeoutMs: 4000,
-    totalBudgetMs: 12000,
+    batchSize: 2,
+    maxBatches: 5,
+    batchTimeoutMs: 2500,
+    attemptTimeoutMs: 2500,
+    totalBudgetMs: 8000,
+    graceWindowMs: 500,
     verifyTimeoutMs: 1500,
     minAudioBytes: 500_000,
     enableStreamVerify: true,
-    highQualityTopK: 3,
-    defaultHedgeDelayMs: 1500,
+    ewmaHalfLifeMs: 600_000,
     cacheTtlMs: 300_000,
-    enableHedge: true,
     onLog: (msg) => {
       try {
         console.log(msg);

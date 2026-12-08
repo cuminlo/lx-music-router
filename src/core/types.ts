@@ -184,14 +184,16 @@ export interface ResolveResult {
 
 export interface RouterOptions {
   attemptTimeoutMs?: number;
+  batchTimeoutMs?: number;
   totalBudgetMs?: number;
   verifyTimeoutMs?: number;
   minAudioBytes?: number;
   enableStreamVerify?: boolean;
-  highQualityTopK?: number;
-  defaultHedgeDelayMs?: number;
+  batchSize?: number;
+  maxBatches?: number;
+  graceWindowMs?: number;
+  ewmaHalfLifeMs?: number;
   cacheTtlMs?: number;
-  enableHedge?: boolean;
   pinnedByPlatform?: Partial<Record<Platform, string[]>>;
   now?: () => number;
   onLog?: (message: string) => void;
