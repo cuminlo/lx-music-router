@@ -8,7 +8,9 @@
       "sourceUrl": "https://raw.githubusercontent.com/pdone/lx-music-source/main/qingliang/latest.js",
       "origin": "pdone/lx-music-source",
       "enabled": true,
-      "pin": {},
+      "pin": {
+        "tx": 1
+      },
       "disablePlatforms": []
     },
     {

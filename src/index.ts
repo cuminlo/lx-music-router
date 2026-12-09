@@ -72,9 +72,9 @@ async function initRouter(
   const router = new SourceRouter(providers, embeddedRoutes, lx.request.bind(lx), {
     batchSize: 2,
     maxBatches: 5,
-    batchTimeoutMs: 2500,
-    attemptTimeoutMs: 2500,
-    totalBudgetMs: 8000,
+    batchTimeoutMs: 4000,
+    attemptTimeoutMs: 4000,
+    totalBudgetMs: 10000,
     graceWindowMs: 500,
     verifyTimeoutMs: 1500,
     minAudioBytes: 500_000,

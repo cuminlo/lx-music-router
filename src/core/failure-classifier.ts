@@ -31,6 +31,7 @@ const PROVIDER_FAULT_PATTERNS: readonly RegExp[] = [
   /bad_redirect/i,
   /too_many_redirects/i,
   /relay_probe_err/i,
+  /probe_network_err/i,
   /限流/,
   /令牌失败/,
   /接口不存在/,
@@ -43,6 +44,10 @@ const PROVIDER_FAULT_PATTERNS: readonly RegExp[] = [
  * from upstream service failures (`provider_fault`, trips per-platform circuit).
  */
 export function classifyFailure(reason: string): FailureKind {
+  // Multi-line aggregator (e.g. qingliang) exhausted both primary and same-song catalog search
+  if (/当前歌曲未找到可播链接/.test(reason) && (/same-song:/i.test(reason) || /没有找到歌名/.test(reason))) {
+    return 'track_miss';
+  }
   // Check service-level faults first so HTTP 404/503/rate-limits wrapped in Chinese
   // messages (e.g., "未找到... HTTP 503") are properly treated as upstream faults.
   if (PROVIDER_FAULT_PATTERNS.some((pat) => pat.test(reason))) {

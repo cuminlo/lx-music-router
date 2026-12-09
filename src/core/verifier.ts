@@ -286,14 +286,13 @@ export async function verifyPlayableUrl(
 
     return { valid: false, reason: `http_${resp.statusCode}`, statusCode: resp.statusCode };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     if (isPhpRelay) {
-      const msg = err instanceof Error ? err.message : String(err);
       return { valid: false, reason: `relay_probe_err(${msg.slice(0, 24)})` };
     }
-    const msg = err instanceof Error ? err.message : String(err);
     if (msg === 'probe_timeout' || /abort|timeout/i.test(msg)) {
-      return { valid: true, reason: 'probe_timeout_pass' };
+      return { valid: false, reason: 'probe_timeout' };
     }
-    return { valid: true, reason: 'probe_error_pass' };
+    return { valid: false, reason: `probe_network_err(${msg.slice(0, 24)})` };
   }
 }

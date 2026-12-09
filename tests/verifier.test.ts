@@ -102,10 +102,24 @@ describe('verifyPlayableUrl', () => {
     expect(res.bytes).toBe(4200000);
   });
 
-  it('fails open on static CDN probe timeout but fails closed on .php relay timeout', async () => {
+  it('fails closed on probe timeout and network errors across CDN, raw IP, and .php relay URLs', async () => {
     const timeoutReq = mockLxRequest(() => ({ statusCode: 0, err: new Error('probe_timeout') }));
-    expect((await verifyPlayableUrl('https://cdn.example.com/song.mp3', timeoutReq)).valid).toBe(true);
-    expect((await verifyPlayableUrl('https://relay.example.com/qq.php?id=1', timeoutReq)).valid).toBe(false);
+    const cdnTimeout = await verifyPlayableUrl('https://cdn.example.com/song.mp3', timeoutReq);
+    expect(cdnTimeout.valid).toBe(false);
+    expect(cdnTimeout.reason).toBe('probe_timeout');
+
+    const rawIpTimeout = await verifyPlayableUrl('http://106.0.55.102/2026-11-22-150024_110711.mp3', timeoutReq);
+    expect(rawIpTimeout.valid).toBe(false);
+    expect(rawIpTimeout.reason).toBe('probe_timeout');
+
+    const relayTimeout = await verifyPlayableUrl('https://relay.example.com/qq.php?id=1', timeoutReq);
+    expect(relayTimeout.valid).toBe(false);
+    expect(relayTimeout.reason).toContain('relay_probe_err(');
+
+    const resetReq = mockLxRequest(() => ({ statusCode: 0, err: new Error('socket hang up') }));
+    const rawIpReset = await verifyPlayableUrl('http://106.0.55.102/2026-11-22-150024_110711.mp3', resetReq);
+    expect(rawIpReset.valid).toBe(false);
+    expect(rawIpReset.reason).toBe('probe_network_err(socket hang up)');
   });
 
   it('blocks QQ Music RS02 60-second trial URLs at Level 1', async () => {

@@ -12,10 +12,17 @@ describe('classifyFailure', () => {
     expect(classifyFailure('30020')).toBe('track_miss');
     expect(classifyFailure('后端失败: 取流失败')).toBe('track_miss');
     expect(classifyFailure('酷狗接口获取失败')).toBe('track_miss');
+    expect(
+      classifyFailure(
+        '当前歌曲未找到可播链接：qq-lzm:128k: HTTP 401；wwwweb:tx:128k: HTTP 404；same-song:wwwweb:128k: 没有找到歌名、歌手和版本一致的备用歌曲；qq-dedicated: 接口超时',
+      ),
+    ).toBe('track_miss');
   });
 
   it('classifies HTTP/network/relay/rate-limit errors as provider_fault even if wrapped in missing-song wording', () => {
     expect(classifyFailure('attempt_timeout')).toBe('provider_fault');
+    expect(classifyFailure('probe_timeout')).toBe('provider_fault');
+    expect(classifyFailure('probe_network_err(socket hang up)')).toBe('provider_fault');
     expect(classifyFailure('http_404')).toBe('provider_fault');
     expect(classifyFailure('http_502')).toBe('provider_fault');
     expect(classifyFailure('non_audio_content_type(application/json)')).toBe('provider_fault');
