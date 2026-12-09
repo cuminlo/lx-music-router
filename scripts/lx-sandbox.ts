@@ -10,17 +10,27 @@ export interface LoadedBundle {
   initedSources: Record<string, unknown> | null;
   preInitError: unknown;
   requestHandler: ((evt: LxRequestEvent) => Promise<string>) | null;
+  dispose: () => void;
+}
+
+export interface SandboxOptions {
+  onLog?: (msg: string) => void;
+  capturePreInitRejection?: boolean;
+  env?: 'desktop' | 'mobile';
+  stubNetwork?: boolean;
 }
 
 /**
  * Loads the built single-file bundle inside a Node VM replicating LX Music
- * Desktop's strict pre-init `unhandledRejection` error guard.
+ * Desktop's strict pre-init `unhandledRejection` error guard or LX Music
+ * Mobile's minimal QuickJS global environment.
  */
 export function loadBundleInStrictSandbox(
   bundlePath: string,
-  options: { onLog?: (msg: string) => void; capturePreInitRejection?: boolean } = {},
+  options: SandboxOptions = {},
 ): LoadedBundle {
   const bundle = fs.readFileSync(bundlePath, 'utf8');
+  const envMode = options.env ?? 'desktop';
   const startedAt = Date.now();
   let initedElapsedMs: number | null = null;
   let initedSources: Record<string, unknown> | null = null;
@@ -29,7 +39,7 @@ export function loadBundleInStrictSandbox(
 
   const mockLx: LxHost = {
     EVENT_NAMES: { inited: 'inited', request: 'request', updateAlert: 'updateAlert' },
-    env: 'desktop',
+    env: envMode,
     version: '2.0.0',
     currentScriptInfo: {
       name: 'LX Music Router',
@@ -53,6 +63,14 @@ export function loadBundleInStrictSandbox(
     request(url, opts, cb) {
       const reqOpts = typeof opts === 'function' ? {} : opts || {};
       const callback = typeof opts === 'function' ? opts : cb;
+
+      if (options.stubNetwork) {
+        const timer = setTimeout(() => {
+          callback(new Error('stub_net'), { statusCode: 0, headers: {}, body: '' }, '');
+        }, 5);
+        return () => clearTimeout(timer);
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.min(Number(reqOpts.timeout) || 5000, 6000));
       const headers: Record<string, string> = {
@@ -96,6 +114,7 @@ export function loadBundleInStrictSandbox(
           clearTimeout(timer);
           callback(err instanceof Error ? err : new Error(String(err)), { statusCode: 0, headers: {}, body: '' }, '');
         });
+      return () => controller.abort();
     },
     utils: {
       buffer: {
@@ -119,12 +138,14 @@ export function loadBundleInStrictSandbox(
     },
   };
 
+  let rejectionListener: ((reason: unknown) => void) | null = null;
   if (options.capturePreInitRejection !== false) {
-    process.on('unhandledRejection', (reason) => {
+    rejectionListener = (reason: unknown) => {
       if (!initedSources) {
         preInitError = reason;
       }
-    });
+    };
+    process.on('unhandledRejection', rejectionListener);
   }
 
   const noop = () => {};
@@ -142,15 +163,6 @@ export function loadBundleInStrictSandbox(
     },
     setTimeout,
     clearTimeout,
-    setInterval,
-    clearInterval,
-    URL,
-    URLSearchParams,
-    Buffer,
-    TextEncoder,
-    TextDecoder,
-    atob,
-    btoa,
     Math,
     Date,
     JSON,
@@ -167,11 +179,49 @@ export function loadBundleInStrictSandbox(
     Uint8Array,
     lx: mockLx,
   };
+
+  if (envMode === 'desktop') {
+    Object.assign(sandbox, {
+      setInterval,
+      clearInterval,
+      URL,
+      URLSearchParams,
+      Buffer,
+      TextEncoder,
+      TextDecoder,
+      atob,
+      btoa,
+    });
+  }
+
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   sandbox.self = sandbox;
 
-  vm.runInNewContext(bundle, sandbox, { timeout: 5000 });
+  const ctx = vm.createContext(sandbox);
+  if (envMode === 'mobile') {
+    // Replicate LX Music Mobile's preload lock-down of eval / Function constructor
+    vm.runInContext(
+      `
+      globalThis.eval = function() { throw new Error('eval is not available'); };
+      const __proxyFn = new Proxy(Function.prototype.constructor, {
+        apply() { throw new Error('Dynamic code execution is not allowed.'); },
+        construct() { throw new Error('Dynamic code execution is not allowed.'); },
+      });
+      Object.defineProperty(Function.prototype, 'constructor', {
+        value: __proxyFn,
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      });
+      globalThis.Function = __proxyFn;
+      `,
+      ctx,
+      { timeout: 1000 },
+    );
+  }
+
+  vm.runInContext(bundle, ctx, { timeout: 5000 });
 
   return {
     bundle,
@@ -179,6 +229,12 @@ export function loadBundleInStrictSandbox(
     initedSources,
     preInitError,
     requestHandler,
+    dispose() {
+      if (rejectionListener) {
+        process.off('unhandledRejection', rejectionListener);
+        rejectionListener = null;
+      }
+    },
   };
 }
 

@@ -89,14 +89,36 @@ function isNonAudioBody(body: unknown): boolean {
   return false;
 }
 
-function resolveLocation(baseUrl: string, location: string): string | null {
+export function resolveLocation(baseUrl: string, location: string): string | null {
   const trimmed = location.trim();
   if (!trimmed) return null;
-  try {
-    return new URL(trimmed, baseUrl).toString();
-  } catch {
-    return null;
+  if (typeof URL !== 'undefined') {
+    try {
+      return new URL(trimmed, baseUrl).toString();
+    } catch {
+      return null;
+    }
   }
+
+  // Fallback for minimal JS runtimes without global URL (e.g. QuickJS on LX Music Mobile)
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const match = baseUrl.trim().match(/^(https?:)(\/\/[^/?#]+)(\/[^?#]*)?/i);
+  if (!match) return null;
+  const protocol = match[1];
+  const host = match[2];
+  const pathname = match[3] || '/';
+
+  if (trimmed.startsWith('//')) {
+    return `${protocol}${trimmed}`;
+  }
+  if (trimmed.startsWith('/')) {
+    return `${protocol}${host}${trimmed}`;
+  }
+  const lastSlash = pathname.lastIndexOf('/');
+  const dir = lastSlash >= 0 ? pathname.slice(0, lastSlash + 1) : '/';
+  return `${protocol}${host}${dir}${trimmed}`;
 }
 
 function execLxRequest(

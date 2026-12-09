@@ -42,10 +42,32 @@ async function initRouter(
   vendors: readonly VendorDefinition[],
   embeddedRoutes: RouteTable,
 ): Promise<SourceRouter> {
+  const failedVendors: string[] = [];
   const mounted = await Promise.all(
-    vendors.map((vendor) => mountVendorProvider(vendor, lx).catch(() => null)),
+    vendors.map(async (vendor) => {
+      try {
+        const provider = await mountVendorProvider(vendor, lx);
+        if (!provider) {
+          failedVendors.push(`${vendor.id}:init_failed`);
+        }
+        return provider;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        failedVendors.push(`${vendor.id}:${reason}`);
+        return null;
+      }
+    }),
   );
   const providers: Provider[] = mounted.filter((p): p is Provider => p !== null);
+
+  try {
+    const failedTail = failedVendors.length > 0 ? ` | failed: ${failedVendors.join(', ')}` : '';
+    console.log(
+      `[lx-router] mounted ${providers.length}/${vendors.length} providers (env=${lx.env || 'unknown'})${failedTail}`,
+    );
+  } catch {
+    // ignore if host console unavailable
+  }
 
   const router = new SourceRouter(providers, embeddedRoutes, lx.request.bind(lx), {
     batchSize: 2,

@@ -65,14 +65,97 @@ function createSilentConsole(): Console {
   } as unknown as Console;
 }
 
+function createIntervalPolyfill(
+  setTimeoutFn: typeof setTimeout,
+  clearTimeoutFn: typeof clearTimeout,
+): {
+  setIntervalFn: (callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => number;
+  clearIntervalFn: (id?: number) => void;
+} {
+  let nextId = 1;
+  const timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  const setIntervalFn = (
+    callback: (...args: unknown[]) => void,
+    delay = 0,
+    ...args: unknown[]
+  ): number => {
+    const id = nextId++;
+    const ms = typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? delay : 0;
+    const schedule = () => {
+      const handle = setTimeoutFn(() => {
+        if (!timers.has(id)) return;
+        try {
+          callback(...args);
+        } finally {
+          if (timers.has(id)) {
+            schedule();
+          }
+        }
+      }, ms);
+      timers.set(id, handle);
+    };
+    schedule();
+    return id;
+  };
+
+  const clearIntervalFn = (id?: number): void => {
+    if (typeof id !== 'number') return;
+    const handle = timers.get(id);
+    if (handle !== undefined) {
+      timers.delete(id);
+      clearTimeoutFn(handle);
+    }
+  };
+
+  return { setIntervalFn, clearIntervalFn };
+}
+
+function resolveSandboxTimers(): {
+  setTimeoutFn: typeof setTimeout | undefined;
+  clearTimeoutFn: typeof clearTimeout | undefined;
+  setIntervalFn: unknown;
+  clearIntervalFn: unknown;
+} {
+  const setTimeoutFn = typeof setTimeout !== 'undefined' ? setTimeout : undefined;
+  const clearTimeoutFn = typeof clearTimeout !== 'undefined' ? clearTimeout : undefined;
+
+  if (typeof setInterval !== 'undefined' && typeof clearInterval !== 'undefined') {
+    return {
+      setTimeoutFn,
+      clearTimeoutFn,
+      setIntervalFn: setInterval,
+      clearIntervalFn: clearInterval,
+    };
+  }
+
+  if (setTimeoutFn && clearTimeoutFn) {
+    const polyfill = createIntervalPolyfill(setTimeoutFn, clearTimeoutFn);
+    return {
+      setTimeoutFn,
+      clearTimeoutFn,
+      setIntervalFn: polyfill.setIntervalFn,
+      clearIntervalFn: polyfill.clearIntervalFn,
+    };
+  }
+
+  return {
+    setTimeoutFn,
+    clearTimeoutFn,
+    setIntervalFn: undefined,
+    clearIntervalFn: undefined,
+  };
+}
+
 function createIsolatedGlobal(lx: LxHost, silentConsole: Console): Record<string, unknown> {
+  const timers = resolveSandboxTimers();
   const sandbox: Record<string, unknown> = {
     console: silentConsole,
     lx,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
+    setTimeout: timers.setTimeoutFn,
+    clearTimeout: timers.clearTimeoutFn,
+    setInterval: timers.setIntervalFn,
+    clearInterval: timers.clearIntervalFn,
     URL: typeof URL !== 'undefined' ? URL : undefined,
     URLSearchParams: typeof URLSearchParams !== 'undefined' ? URLSearchParams : undefined,
     TextEncoder: typeof TextEncoder !== 'undefined' ? TextEncoder : undefined,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LxRequestFn } from '../src/core/types.js';
-import { verifyPlayableUrl } from '../src/core/verifier.js';
+import { resolveLocation, verifyPlayableUrl } from '../src/core/verifier.js';
 
 function mockLxRequest(
   handler: (url: string, opts: Record<string, unknown>) => {
@@ -143,5 +143,48 @@ describe('verifyPlayableUrl', () => {
       interval: '00:11',
     });
     expect(resShort.valid).toBe(true);
+  });
+
+  it('resolves redirect locations and verifies 302 redirects even when global URL is undefined', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const origURL = g.URL;
+    g.URL = undefined;
+
+    try {
+      expect(resolveLocation('https://relay.example.com/api/v1/track?id=1', 'https://cdn.example.com/a.mp3')).toBe(
+        'https://cdn.example.com/a.mp3',
+      );
+      expect(resolveLocation('https://relay.example.com/api/v1/track?id=1', '//cdn.example.com/b.mp3')).toBe(
+        'https://cdn.example.com/b.mp3',
+      );
+      expect(resolveLocation('https://relay.example.com/api/v1/track?id=1', '/audio/c.mp3?token=xyz')).toBe(
+        'https://relay.example.com/audio/c.mp3?token=xyz',
+      );
+      expect(resolveLocation('https://relay.example.com/api/v1/track?id=1', 'stream/d.mp3')).toBe(
+        'https://relay.example.com/api/v1/stream/d.mp3',
+      );
+
+      const req = mockLxRequest((url): { statusCode: number; headers?: Record<string, string> } => {
+        if (url === 'https://relay.example.com/api/v1/track?id=1') {
+          return { statusCode: 302, headers: { location: '/audio/real.mp3' } };
+        }
+        if (url === 'https://relay.example.com/audio/real.mp3') {
+          return { statusCode: 302, headers: { location: '//cdn.example.com/final.mp3' } };
+        }
+        if (url === 'https://cdn.example.com/final.mp3') {
+          return {
+            statusCode: 206,
+            headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-1/4200000' },
+          };
+        }
+        return { statusCode: 404 };
+      });
+
+      const res = await verifyPlayableUrl('https://relay.example.com/api/v1/track?id=1', req);
+      expect(res.valid).toBe(true);
+      expect(res.bytes).toBe(4200000);
+    } finally {
+      g.URL = origURL;
+    }
   });
 });
