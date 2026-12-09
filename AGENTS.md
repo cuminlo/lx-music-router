@@ -3,7 +3,8 @@
 ## 导航指针
 - **领域术语**：`GLOSSARY.md`（新增或修改概念时同步更新）
 - **架构决策**：`docs/adr/`（不可逆权衡或反直觉设计写入新 ADR）
-- **验收门禁**：任何提交前执行 `npm run check`（typecheck + unit tests + build + 严格预加载冒烟）
+- **宿主兼容契约**：`docs/host-contracts.md`（修改 `virtual-lx.ts`、`verifier.ts` 或排查桌面端/移动端 QuickJS 兼容问题前必读）
+- **验收门禁**：任何提交前执行 `npm run check`（typecheck + check:quickjs + unit tests + build + 严格预加载冒烟）
 - **单曲排障**：`npm run debug-track -- <platform> <songId> [quality] [interval] [hash]`；客户端内开 DevTools Console 过滤 `[lx-router]`
 
 ## LX Music 宿主隐性契约
